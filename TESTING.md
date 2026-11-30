@@ -85,9 +85,91 @@ adb shell dpm remove-active-admin com.picnicmode.app/.lock.PicnicDeviceAdminRece
 - `dpm remove-active-admin` → **Exit code 1**: `java.lang.SecurityException: Attempt to remove non-test admin ComponentInfo{com.picnicmode.app/com.picnicmode.app.lock.PicnicDeviceAdminReceiver} 0`.
 - Full Lock Task (`startLockTask()` with Device Owner active, status bar/keyguard disable) was **not** exercised end-to-end; therefore **Layer 1 is marked UNVERIFIED**.
 
-### 4c. Watchdog Bounce & Reboot Resume — **Not Tested via ADB**
-- **Watchdog bounce (`am start -n com.android.settings/.Settings` during an active session):** **not tested** via raw ADB on `app-release.apk` (requires scanning a live QR to activate a session first).
-- **Reboot resume (`adb reboot` during an active session):** **not tested** via raw ADB on `app-release.apk` (requires an active session prior to reboot).
+### 4c. Watchdog Bounce, Allowed Apps & Reboot Resume (Release APK on API 34) — **PASSED**
+
+**1. Install release APK, enable AccessibilityService, and set Default Home:**
+```powershell
+adb install -r "app-release.apk"
+adb shell settings put secure enabled_accessibility_services com.picnicmode.app/com.picnicmode.app.lock.PicnicAccessibilityService
+adb shell settings put secure accessibility_enabled 1
+adb shell cmd role add-role-holder android.app.role.HOME com.picnicmode.app
+```
+- `Performing Streamed Install` → `Success`
+
+**2. Start a 5-minute session via signed QR intent (`extra_school_code` + `extra_qr_base64`):**
+```powershell
+adb shell am start -n com.picnicmode.app/.ui.MainActivity --es extra_school_code PICNIC-2026 --es extra_qr_base64 <base64_signed_qr>
+adb shell dumpsys activity services com.picnicmode.app | Select-String "ServiceRecord|isForeground"
+```
+**Observed Output:**
+```text
+  * ServiceRecord{350f51b u0 com.picnicmode.app/.lock.PicnicAccessibilityService}
+  * ServiceRecord{1637455 u0 com.picnicmode.app/.lock.PicnicForegroundService}
+    isForeground=true foregroundId=1001 types=40000000
+```
+
+**3. Watchdog Bounce (Settings & Chrome):**
+```powershell
+adb shell am start -n com.android.settings/.Settings
+Start-Sleep -Seconds 2
+adb shell dumpsys activity activities | Select-String "mResumedActivity|topResumedActivity"
+
+adb shell am start -n com.android.chrome/com.google.android.apps.chrome.Main
+Start-Sleep -Seconds 2
+adb shell dumpsys activity activities | Select-String "mResumedActivity|topResumedActivity"
+```
+**Observed Output:**
+```text
+Starting: Intent { cmp=com.android.settings/.Settings }
+    topResumedActivity=ActivityRecord{d3e05ab u0 com.picnicmode.app/.ui.MainActivity t7}
+
+Starting: Intent { cmp=com.android.chrome/com.google.android.apps.chrome.Main }
+    topResumedActivity=ActivityRecord{d3e05ab u0 com.picnicmode.app/.ui.MainActivity t7}
+```
+Both non-allowed apps were bounced back to `com.picnicmode.app/.ui.MainActivity`.
+
+**4. Allowed Apps NOT Bounced (Camera, Gallery, Music):**
+```powershell
+adb shell am start -a android.media.action.IMAGE_CAPTURE
+Start-Sleep -Seconds 2
+adb shell dumpsys activity activities | Select-String "topResumedActivity"
+
+adb shell monkey -p com.google.android.apps.photos -c android.intent.category.LAUNCHER 1
+Start-Sleep -Seconds 2
+adb shell dumpsys activity activities | Select-String "topResumedActivity"
+
+adb shell monkey -p com.google.android.apps.youtube.music -c android.intent.category.LAUNCHER 1
+Start-Sleep -Seconds 2
+adb shell dumpsys activity activities | Select-String "topResumedActivity"
+```
+**Observed Output:**
+```text
+    topResumedActivity=ActivityRecord{8ab8f74 u0 com.android.camera2/com.android.camera.CaptureActivity t10}
+    topResumedActivity=ActivityRecord{306a2b5 u0 com.google.android.apps.photos/.home.HomeActivity t11}
+    topResumedActivity=ActivityRecord{dbad8dd u0 com.google.android.apps.youtube.music/.activities.MusicActivity t12}
+```
+None of the 3 allowed apps were bounced.
+
+**5. Mid-Session `adb reboot` Resume:**
+```powershell
+adb reboot
+adb wait-for-device
+# (after sys.boot_completed == 1)
+adb shell dumpsys activity services com.picnicmode.app | Select-String "ServiceRecord|isForeground|foregroundNoti"
+adb shell dumpsys activity activities | Select-String "topResumedActivity"
+adb shell uiautomator dump /sdcard/ui.xml
+adb shell cat /sdcard/ui.xml | Select-String -Pattern "Snapshot|0[0-9]:[0-9]{2}" -AllMatches
+```
+**Observed Output:**
+```text
+  * ServiceRecord{96a9c09 u0 com.picnicmode.app/.lock.PicnicAccessibilityService}
+  * ServiceRecord{1ef7c55 u0 com.picnicmode.app/.lock.PicnicForegroundService}
+    isForeground=true foregroundId=1001 types=40000000
+      topResumedActivity=ActivityRecord{8fce22f u0 com.picnicmode.app/.ui.MainActivity t13}
+Snapshot
+03:48
+```
+Session, foreground service, accessibility watchdog, and accurate remaining countdown (`03:48`) all resumed automatically after reboot.
 
 ---
 

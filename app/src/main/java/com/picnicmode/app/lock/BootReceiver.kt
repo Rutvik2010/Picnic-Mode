@@ -44,8 +44,10 @@ class BootReceiver : BroadcastReceiver() {
                     val activityIntent = Intent(context, MainActivity::class.java).apply {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                     }
-                    context.startActivity(activityIntent)
+                    runCatching { context.startActivity(activityIntent) }
                 }
+            } catch (_: Exception) {
+                // Credential-encrypted storage may not be unlocked yet during LOCKED_BOOT_COMPLETED
             } finally {
                 pendingResult.finish()
             }

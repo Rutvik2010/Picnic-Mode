@@ -1,7 +1,9 @@
 package com.picnicmode.app.ui
 
 import android.app.Activity
+import android.content.Intent
 import android.os.Bundle
+import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -36,11 +38,32 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleActivationIntent(intent)
         setContent {
             PicnicModeTheme {
                 PicnicModeApp(viewModel = viewModel)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleActivationIntent(intent)
+    }
+
+    private fun handleActivationIntent(intent: Intent?) {
+        val qrBase64 = intent?.getStringExtra(EXTRA_QR_BASE64) ?: return
+        val schoolCode = intent.getStringExtra(EXTRA_SCHOOL_CODE) ?: return
+        val rawJson = runCatching {
+            String(Base64.decode(qrBase64, Base64.DEFAULT), Charsets.UTF_8)
+        }.getOrNull() ?: return
+        viewModel.activateFromQr(rawJson, schoolCode, this)
+    }
+
+    companion object {
+        const val EXTRA_QR_BASE64 = "extra_qr_base64"
+        const val EXTRA_SCHOOL_CODE = "extra_school_code"
     }
 
     override fun onResume() {
