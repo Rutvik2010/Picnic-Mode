@@ -203,4 +203,14 @@ class PicnicModeUiTest {
             assertTrue(replay is ActivationResult.Error)
         }
     }
+
+    @Test
+    fun releaseModeIgnoresDebugActivationIntentExtras() {
+        val intent = android.content.Intent().apply {
+            putExtra(MainActivity.EXTRA_QR_BASE64, android.util.Base64.encodeToString("{}".toByteArray(), android.util.Base64.DEFAULT))
+            putExtra(MainActivity.EXTRA_SCHOOL_CODE, "PICNIC-2026")
+        }
+        org.junit.Assert.assertNotNull(MainActivity.extractDebugActivationExtras(intent, isDebug = true))
+        org.junit.Assert.assertNull(MainActivity.extractDebugActivationExtras(intent, isDebug = false))
+    }
 }

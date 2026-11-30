@@ -28,9 +28,9 @@ git log -p -S "storePassword" --oneline
 & "$env:LOCALAPPDATA\Android\Sdk\build-tools\34.0.0\apksigner.bat" verify --verbose --print-certs "app-release.apk"
 ```
 **Observed Output:**
-- `BUILD SUCCESSFUL in 1m 30s` (93 actionable tasks: 52 executed, 41 up-to-date).
+- `BUILD SUCCESSFUL in 1m 32s` (93 actionable tasks: 29 executed, 64 up-to-date).
 - `ktlintCheck`: **PASSED** (0 violations).
-- `testDebugUnitTest`: **PASSED** (`PicnicCryptoTest`, `QrPayloadTest`, `SessionPolicyTest`).
+- `testDebugUnitTest`: **PASSED** (`PicnicCryptoTest`, `QrPayloadTest`, `SessionPolicyTest`, `ActivationIntentHookTest`).
 - `lintDebug` & `lintVitalRelease`: **PASSED** (0 errors).
 - `apksigner verify`:
   - `Verifies`
@@ -46,13 +46,23 @@ git log -p -S "storePassword" --oneline
 .\gradlew.bat connectedDebugAndroidTest --no-daemon
 ```
 **Observed Output (`app/build/outputs/androidTest-results/connected/debug/TEST-emulator-5554-app-.xml`):**
-- `BUILD SUCCESSFUL in 46s`
-- `<testsuites tests="5" failures="0" errors="0" skipped="0">` on `emulator-5554` (`PicnicMode_API_34(AVD) - 14`):
-  - `rejectsTamperedExpiredAndReplayedQr`: passed (`7.521s`)
-  - `teacherGeneratesSignedQrPasses`: passed (`5.690s`)
-  - `studentActivationHomeButtonsWrongCodeAndUnlock`: passed (`6.395s`)
-  - `autoUnlockAtEndTime`: passed (`3.767s`)
-  - `onboardingAndRoleSelectionFlow`: passed (`1.723s`)
+- `BUILD SUCCESSFUL in 59s`
+- `<testsuites tests="6" failures="0" errors="0" skipped="0">` on `emulator-5554` (`PicnicMode_API_34(AVD) - 14`):
+  - `rejectsTamperedExpiredAndReplayedQr`: passed (`6.900s`)
+  - `teacherGeneratesSignedQrPasses`: passed (`5.356s`)
+  - `studentActivationHomeButtonsWrongCodeAndUnlock`: passed (`6.068s`)
+  - `releaseModeIgnoresDebugActivationIntentExtras`: passed (`1.049s`)
+  - `autoUnlockAtEndTime`: passed (`3.718s`)
+  - `onboardingAndRoleSelectionFlow`: passed (`1.597s`)
+
+### Release Build Debug-Hook Rejection Verification (API 34 Emulator)
+```powershell
+adb install -r "app-release.apk"
+adb shell am start -n com.picnicmode.app/.ui.MainActivity --es extra_school_code PICNIC-2026 --es extra_qr_base64 <base64_signed_qr>
+adb shell dumpsys activity services com.picnicmode.app | Select-String "PicnicForegroundService"
+```
+**Observed Output:**
+- `PicnicForegroundService in release after intent extras: ''` (release build ignored `extra_qr_base64` / `extra_school_code` because `BuildConfig.DEBUG == false`).
 
 ---
 

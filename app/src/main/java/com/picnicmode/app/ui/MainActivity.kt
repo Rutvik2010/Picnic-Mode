@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.picnicmode.app.BuildConfig
 import com.picnicmode.app.PicnicModeApplication
 import com.picnicmode.app.data.UserRole
 import com.picnicmode.app.ui.screens.OnboardingScreen
@@ -53,17 +54,26 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleActivationIntent(intent: Intent?) {
-        val qrBase64 = intent?.getStringExtra(EXTRA_QR_BASE64) ?: return
-        val schoolCode = intent.getStringExtra(EXTRA_SCHOOL_CODE) ?: return
-        val rawJson = runCatching {
-            String(Base64.decode(qrBase64, Base64.DEFAULT), Charsets.UTF_8)
-        }.getOrNull() ?: return
+        val (rawJson, schoolCode) = extractDebugActivationExtras(intent, BuildConfig.DEBUG) ?: return
         viewModel.activateFromQr(rawJson, schoolCode, this)
     }
 
     companion object {
         const val EXTRA_QR_BASE64 = "extra_qr_base64"
         const val EXTRA_SCHOOL_CODE = "extra_school_code"
+
+        fun extractDebugActivationExtras(
+            intent: Intent?,
+            isDebug: Boolean = BuildConfig.DEBUG,
+        ): Pair<String, String>? {
+            if (!isDebug || intent == null) return null
+            val qrBase64 = intent.getStringExtra(EXTRA_QR_BASE64) ?: return null
+            val schoolCode = intent.getStringExtra(EXTRA_SCHOOL_CODE) ?: return null
+            val rawJson = runCatching {
+                String(Base64.decode(qrBase64, Base64.DEFAULT), Charsets.UTF_8)
+            }.getOrNull() ?: return null
+            return rawJson to schoolCode
+        }
     }
 
     override fun onResume() {
