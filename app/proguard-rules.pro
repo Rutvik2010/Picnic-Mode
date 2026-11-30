@@ -1,0 +1,6 @@
+-keepattributes *Annotation*
+-keep class com.picnicmode.app.qr.** { *; }
+-keep class com.picnicmode.app.data.** { *; }
+-keep class com.picnicmode.app.lock.** { *; }
+-dontwarn java.awt.**
+-dontwarn javax.imageio.**
