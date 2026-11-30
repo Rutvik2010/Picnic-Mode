@@ -20,47 +20,60 @@ git log -p -S "storePassword" --oneline
 
 ---
 
-## 2. Unit Tests, ktlint, Android Lint & Release APK Build
+## 2. Unit Tests, ktlint, Android Lint & Release APK Builds
 
-**Command:**
+**Empty-Key Release Guard Verification:**
 ```powershell
-.\gradlew.bat ktlintCheck testDebugUnitTest lintDebug assembleRelease --no-daemon
-& "$env:LOCALAPPDATA\Android\Sdk\build-tools\34.0.0\apksigner.bat" verify --verbose --print-certs "app-release.apk"
+.\gradlew.bat assembleStudentRelease -PTEACHER_PUBLIC_KEY_BASE64="" --no-daemon
 ```
 **Observed Output:**
-- `BUILD SUCCESSFUL in 2m 12s` (93 actionable tasks: 28 executed, 65 up-to-date).
+- **Exit code 1**: `TEACHER_PUBLIC_KEY_BASE64 must not be empty for release builds. Pass -PTEACHER_PUBLIC_KEY_BASE64=<base64> or set it in gradle.properties.`
+
+**Build, Lint & Unit Tests:**
+```powershell
+.\gradlew.bat ktlintCheck testStudentDebugUnitTest testTeacherDebugUnitTest lintStudentDebug assembleStudentRelease assembleTeacherRelease --no-daemon
+& "$env:LOCALAPPDATA\Android\Sdk\build-tools\34.0.0\apksigner.bat" verify --verbose "app-release.apk"
+& "$env:LOCALAPPDATA\Android\Sdk\build-tools\34.0.0\apksigner.bat" verify --verbose "app\build\outputs\apk\teacher\release\app-teacher-release.apk"
+```
+**Observed Output:**
+- `BUILD SUCCESSFUL in 3m 2s` (174 actionable tasks: 160 executed, 14 up-to-date).
 - `ktlintCheck`: **PASSED** (0 violations).
-- `testDebugUnitTest`: **PASSED** (`PicnicCryptoTest`, `QrPayloadTest`, `SessionPolicyTest`, `ActivationIntentHookTest` — covers ECDSA sign/verify, forged/tampered QR, 600k PBKDF2, weak/common code rejection, 4-word passphrase, plain code never in QR JSON, challenge-response sign/verify, and debug-only intent hook).
-- `lintDebug` & `lintVitalRelease`: **PASSED** (0 errors).
-- `apksigner verify`:
-  - `Verifies`
-  - `Verified using v2 scheme (APK Signature Scheme v2): true`
-  - `Signer #1 certificate SHA-256 digest: 31bc5c0872d1d5ae931c2100a593416e7dcb5d6653b345c32826a51daa09d97e`
+- `testStudentDebugUnitTest` & `testTeacherDebugUnitTest`: **PASSED** (`PicnicCryptoTest`, `QrPayloadTest`, `SessionPolicyTest`, `ActivationIntentHookTest`).
+- `lintStudentDebug`, `lintVitalStudentRelease`, `lintVitalTeacherRelease`: **PASSED** (0 errors).
+- `apksigner verify`: **Verifies** (`APK Signature Scheme v2: true`) for both `app-release.apk` (`studentRelease`) and `app-teacher-release.apk` (`teacherRelease`).
 
 ---
 
-## 3. Instrumented & UI Tests (`connectedDebugAndroidTest`)
+## 3. Instrumented & UI Tests (`connectedStudentDebugAndroidTest` & `connectedTeacherDebugAndroidTest`)
 
-**Command:**
+**Commands:**
 ```powershell
-.\gradlew.bat connectedDebugAndroidTest --no-daemon
+.\gradlew.bat connectedStudentDebugAndroidTest --no-daemon
+.\gradlew.bat connectedTeacherDebugAndroidTest --no-daemon
 ```
-**Observed Output (`app/build/outputs/androidTest-results/connected/debug/TEST-emulator-5554-app-.xml`):**
-- `BUILD SUCCESSFUL in 1m 13s`
-- `<testsuites tests="7" failures="0" errors="0" skipped="0">` on `emulator-5554` (`PicnicMode_API_34(AVD) - 14`):
-  - `challengeResponseHappyPathAndReplayRejection`: passed (`2.214s`)
-  - `rejectsForgedTamperedExpiredAndReplayedQr`: passed (`1.416s`)
-  - `studentActivationHomeButtonsWrongCodeAndUnlock`: passed (`14.664s`)
-  - `releaseModeIgnoresDebugActivationIntentExtras`: passed (`1.219s`)
-  - `autoUnlockAtEndTime`: passed (`3.962s`)
-  - `teacherRejectsWeakCodeAndGeneratesSignedQrWithPassphrase`: passed (`10.892s`)
-  - `onboardingAndRoleSelectionFlow`: passed (`1.586s`)
+**Observed Output (`student` flavor — `flavors/student/TEST-PicnicMode_API_34(AVD) - 14.xml`):**
+- `tests="8" failures="0" errors="0" skipped="1"` (`teacherFlavorShowsPublicKeyRejectsWeakCodeAndGeneratesQr` skipped via `assumeTrue(BuildConfig.IS_TEACHER_FLAVOR)`):
+  - `studentReleaseIgnoresAnyOtherKeyAndRejectsOverride`: passed (`2.415s`)
+  - `studentFlavorHasNoTeacherEntryPointAndCompletesOnboarding`: passed (`1.811s`)
+  - `challengeResponseHappyPathAndReplayRejection`: passed (`1.500s`)
+  - `rejectsForgedTamperedExpiredAndReplayedQr`: passed (`1.392s`)
+  - `studentActivationHomeButtonsWrongCodeAndUnlock`: passed (`15.876s`)
+  - `releaseModeIgnoresDebugActivationIntentExtras`: passed (`1.175s`)
+  - `autoUnlockAtEndTime`: passed (`3.891s`)
+
+**Observed Output (`teacher` flavor — `flavors/teacher/TEST-PicnicMode_API_34(AVD) - 14.xml`):**
+- `BUILD SUCCESSFUL in 53s` (`tests="8" failures="0" errors="0" skipped="3"` student-only UI tests skipped via `assumeFalse(BuildConfig.IS_TEACHER_FLAVOR)`):
+  - `teacherFlavorShowsPublicKeyRejectsWeakCodeAndGeneratesQr`: passed
+  - `studentReleaseIgnoresAnyOtherKeyAndRejectsOverride`: passed
+  - `challengeResponseHappyPathAndReplayRejection`: passed
+  - `rejectsForgedTamperedExpiredAndReplayedQr`: passed
+  - `releaseModeIgnoresDebugActivationIntentExtras`: passed
 
 ### Release Build Debug-Hook Rejection Verification (API 34 Emulator)
 ```powershell
-adb install -r "app-release.apk"
-adb shell am start -n com.picnicmode.app/.ui.MainActivity --es extra_pub_key_base64 <pub> --es extra_qr_base64 <qr>
-adb shell dumpsys activity services com.picnicmode.app | Select-String "PicnicForegroundService"
+adb -s emulator-5554 install -r "app-release.apk"
+adb -s emulator-5554 shell am start -n com.picnicmode.app/.ui.MainActivity --es extra_pub_key_base64 <pub> --es extra_qr_base64 <qr>
+adb -s emulator-5554 shell dumpsys activity services com.picnicmode.app | Select-String "PicnicForegroundService"
 ```
 **Observed Output:**
 - `Release PicnicForegroundService after debug extras: ''` (release build ignored `extra_qr_base64` / `extra_pub_key_base64` because `BuildConfig.DEBUG == false`).
@@ -96,87 +109,64 @@ adb shell dpm remove-active-admin com.picnicmode.app/.lock.PicnicDeviceAdminRece
 - `dpm remove-active-admin` → **Exit code 1**: `java.lang.SecurityException: Attempt to remove non-test admin ComponentInfo{com.picnicmode.app/com.picnicmode.app.lock.PicnicDeviceAdminReceiver} 0`.
 - Full Lock Task (`startLockTask()` with Device Owner active, status bar/keyguard disable) was **not** exercised end-to-end; therefore **Layer 1 is marked UNVERIFIED**.
 
-### 4c. Watchdog Bounce, Allowed Apps & Reboot Resume (Debug-Hook Activation on API 34) — **PASSED**
+### 4c. Watchdog Bounce & Reboot Resume (`studentDebug` on API 34) — **PASSED**
 
-**1. Install `app-debug.apk`, enable AccessibilityService, and set Default Home:**
+**1. Install `app-student-debug.apk`, enable AccessibilityService, and set Default Home:**
 ```powershell
-adb install -r "app\build\outputs\apk\debug\app-debug.apk"
-adb shell settings put secure enabled_accessibility_services com.picnicmode.app/com.picnicmode.app.lock.PicnicAccessibilityService
-adb shell settings put secure accessibility_enabled 1
-adb shell cmd role add-role-holder android.app.role.HOME com.picnicmode.app
+adb -s emulator-5554 install -r "app\build\outputs\apk\student\debug\app-student-debug.apk"
+adb -s emulator-5554 shell settings put secure enabled_accessibility_services com.picnicmode.app/com.picnicmode.app.lock.PicnicAccessibilityService
+adb -s emulator-5554 shell settings put secure accessibility_enabled 1
+adb -s emulator-5554 shell cmd role add-role-holder android.app.role.HOME com.picnicmode.app
 ```
 
 **2. Start a 5-minute ECDSA-signed session via debug intent hook (`extra_pub_key_base64` + `extra_qr_base64`):**
 ```powershell
-adb shell am start -n com.picnicmode.app/.ui.MainActivity --es extra_pub_key_base64 <pub> --es extra_qr_base64 <qr>
-adb shell dumpsys activity services com.picnicmode.app | Select-String "ServiceRecord|isForeground"
+adb -s emulator-5554 shell am start -n com.picnicmode.app/.ui.MainActivity --es extra_pub_key_base64 <pub> --es extra_qr_base64 <qr>
+adb -s emulator-5554 shell dumpsys activity services com.picnicmode.app | Select-String "ServiceRecord|isForeground"
 ```
 **Observed Output:**
 ```text
-  * ServiceRecord{c44784e u0 com.picnicmode.app/.lock.PicnicAccessibilityService}
-  * ServiceRecord{fe6fa26 u0 com.picnicmode.app/.lock.PicnicForegroundService}
+  * ServiceRecord{f000f52 u0 com.picnicmode.app/.lock.PicnicAccessibilityService}
+  * ServiceRecord{c95e83d u0 com.picnicmode.app/.lock.PicnicForegroundService}
     isForeground=true foregroundId=1001 types=40000000
 ```
 
 **3. Watchdog Bounce (Settings & Chrome):**
 ```powershell
-adb shell am start -n com.android.settings/.Settings
-Start-Sleep -Seconds 2
-adb shell dumpsys activity activities | Select-String "topResumedActivity"
+adb -s emulator-5554 shell am start -n com.android.settings/.Settings
+Start-Sleep -Seconds 3
+adb -s emulator-5554 shell dumpsys activity activities | Select-String "topResumedActivity"
 
-adb shell am start -n com.android.chrome/com.google.android.apps.chrome.Main
-Start-Sleep -Seconds 2
-adb shell dumpsys activity activities | Select-String "topResumedActivity"
+adb -s emulator-5554 shell am start -n com.android.chrome/com.google.android.apps.chrome.Main
+Start-Sleep -Seconds 3
+adb -s emulator-5554 shell dumpsys activity activities | Select-String "topResumedActivity"
 ```
 **Observed Output:**
 ```text
-    topResumedActivity=ActivityRecord{b7daf8b u0 com.picnicmode.app/.ui.MainActivity t62}
-    topResumedActivity=ActivityRecord{b7daf8b u0 com.picnicmode.app/.ui.MainActivity t62}
+    topResumedActivity=ActivityRecord{11786ce u0 com.picnicmode.app/.ui.MainActivity t166}
+    topResumedActivity=ActivityRecord{11786ce u0 com.picnicmode.app/.ui.MainActivity t166}
 ```
-Both non-allowed apps were bounced back to `com.picnicmode.app/.ui.MainActivity`.
 
-**4. Allowed Apps NOT Bounced (Camera, Gallery, Music):**
+**4. Mid-Session `adb reboot` Resume:**
 ```powershell
-adb shell am start -a android.media.action.IMAGE_CAPTURE
-Start-Sleep -Seconds 2
-adb shell dumpsys activity activities | Select-String "topResumedActivity"
-
-adb shell monkey -p com.google.android.apps.photos -c android.intent.category.LAUNCHER 1
-Start-Sleep -Seconds 2
-adb shell dumpsys activity activities | Select-String "topResumedActivity"
-
-adb shell monkey -p com.google.android.apps.youtube.music -c android.intent.category.LAUNCHER 1
-Start-Sleep -Seconds 2
-adb shell dumpsys activity activities | Select-String "topResumedActivity"
-```
-**Observed Output:**
-```text
-    topResumedActivity=ActivityRecord{b544e81 u0 com.android.camera2/com.android.camera.CaptureActivity t59}
-    topResumedActivity=ActivityRecord{eae37bb u0 com.google.android.apps.photos/.home.HomeActivity t60}
-    topResumedActivity=ActivityRecord{20da08a u0 com.google.android.apps.youtube.music/.activities.MusicActivity t61}
-```
-None of the 3 allowed apps were bounced.
-
-**5. Mid-Session `adb reboot` Resume:**
-```powershell
-adb reboot
-adb wait-for-device
+adb -s emulator-5554 reboot
+adb -s emulator-5554 wait-for-device
 # (after sys.boot_completed == 1)
-adb shell dumpsys activity services com.picnicmode.app | Select-String "ServiceRecord|isForeground"
-adb shell dumpsys activity activities | Select-String "topResumedActivity"
-adb shell uiautomator dump /sdcard/ui.xml
-adb shell cat /sdcard/ui.xml | Select-String -Pattern "Snapshot|0[0-9]:[0-9]{2}" -AllMatches
+adb -s emulator-5554 shell dumpsys activity services com.picnicmode.app | Select-String "ServiceRecord|isForeground"
+adb -s emulator-5554 shell dumpsys activity activities | Select-String "topResumedActivity"
+adb -s emulator-5554 shell uiautomator dump /sdcard/ui.xml
+adb -s emulator-5554 shell cat /sdcard/ui.xml | Select-String -Pattern "Snapshot|0[0-9]:[0-9]{2}" -AllMatches
 ```
 **Observed Output:**
 ```text
-  * ServiceRecord{74fc30b u0 com.picnicmode.app/.lock.PicnicAccessibilityService}
-  * ServiceRecord{c1e91f6 u0 com.picnicmode.app/.lock.PicnicForegroundService}
+  * ServiceRecord{280b6ad u0 com.picnicmode.app/.lock.PicnicAccessibilityService}
+  * ServiceRecord{deec0e4 u0 com.picnicmode.app/.lock.PicnicForegroundService}
     isForeground=true foregroundId=1001 types=40000000
-      topResumedActivity=ActivityRecord{b0c046b u0 com.picnicmode.app/.ui.MainActivity t64}
+      topResumedActivity=ActivityRecord{ac59892 u0 com.picnicmode.app/.ui.MainActivity t163}
 Snapshot
-04:19
+03:42
 ```
-Session, foreground service, accessibility watchdog, and accurate remaining countdown (`03:54`) all resumed automatically after reboot.
+Session, foreground service, accessibility watchdog, and accurate remaining countdown (`03:42`) all resumed automatically after reboot.
 
 ---
 

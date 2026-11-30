@@ -9,6 +9,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.picnicmode.app.BuildConfig
 import com.picnicmode.app.PicnicAppContainer
 import com.picnicmode.app.crypto.PicnicCrypto
 import com.picnicmode.app.data.ActiveSessionState
@@ -16,11 +17,9 @@ import com.picnicmode.app.data.SessionReportEntity
 import com.picnicmode.app.data.UserRole
 import com.picnicmode.app.lock.LockLayerStatus
 import com.picnicmode.app.lock.MusicAppOption
-import com.picnicmode.app.qr.ChallengeQr
 import com.picnicmode.app.qr.GeneratedStudentQr
 import com.picnicmode.app.qr.TeacherPublicKeyQr
 import com.picnicmode.app.session.ActivationResult
-import com.picnicmode.app.session.PinKeyResult
 import com.picnicmode.app.session.SessionPolicy
 import com.picnicmode.app.session.UnlockResult
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +28,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -63,11 +63,20 @@ class PicnicViewModel(
         null,
     )
 
-    val pinnedTeacherPublicKey: StateFlow<String?> = container.sessionManager.pinnedTeacherPublicKey.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5000),
-        null,
-    )
+    val pinnedTeacherPublicKey: StateFlow<String?> = container.sessionManager.pinnedTeacherPublicKey
+        .map { debugKey ->
+            if (!BuildConfig.DEBUG) {
+                BuildConfig.PINNED_TEACHER_KEY.takeIf { it.isNotBlank() }
+            } else {
+                debugKey?.takeIf { it.isNotBlank() }
+                    ?: BuildConfig.PINNED_TEACHER_KEY.takeIf { it.isNotBlank() }
+            }
+        }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            BuildConfig.PINNED_TEACHER_KEY.takeIf { it.isNotBlank() },
+        )
 
     val activeSession: StateFlow<ActiveSessionState> = container.sessionManager.activeSession.stateIn(
         viewModelScope,
@@ -98,6 +107,9 @@ class PicnicViewModel(
 
     private val _teacherPublicKeyQr = MutableStateFlow<Bitmap?>(null)
     val teacherPublicKeyQr: StateFlow<Bitmap?> = _teacherPublicKeyQr.asStateFlow()
+
+    private val _teacherPublicKeyText = MutableStateFlow<String?>(null)
+    val teacherPublicKeyText: StateFlow<String?> = _teacherPublicKeyText.asStateFlow()
 
     private val _generatedQrs = MutableStateFlow<List<GeneratedStudentQr>>(emptyList())
     val generatedQrs: StateFlow<List<GeneratedStudentQr>> = _generatedQrs.asStateFlow()
@@ -199,11 +211,12 @@ class PicnicViewModel(
 
     private suspend fun ensureTeacherPublicKeyQr() {
         if (_teacherPublicKeyQr.value != null) return
-        val bmp = withContext(Dispatchers.Default) {
-            val pubKey = container.teacherSigner.publicKeyBase64()
-            val qrJson = TeacherPublicKeyQr(publicKeyBase64 = pubKey).toJson()
-            container.qrGenerator.renderQrBitmap(qrJson, sizePx = 420)
+        val (pubKey, bmp) = withContext(Dispatchers.Default) {
+            val key = container.teacherSigner.publicKeyBase64()
+            val qrJson = TeacherPublicKeyQr(publicKeyBase64 = key).toJson()
+            key to container.qrGenerator.renderQrBitmap(qrJson, sizePx = 420)
         }
+        _teacherPublicKeyText.value = pubKey
         _teacherPublicKeyQr.value = bmp
     }
 
@@ -274,7 +287,7 @@ class PicnicViewModel(
     fun signStudentChallenge(rawChallengeJson: String) {
         viewModelScope.launch {
             _teacherError.value = null
-            val parsed = ChallengeQr.fromJson(rawChallengeJson)
+            val parsed = com.picnicmode.app.qr.ChallengeQr.fromJson(rawChallengeJson)
             if (parsed == null) {
                 _teacherError.value = "Invalid student challenge QR."
                 return@launch
@@ -311,16 +324,6 @@ class PicnicViewModel(
 
     fun clearStudentError() {
         _studentError.value = null
-    }
-
-    fun pinTeacherPublicKeyFromQr(rawJson: String) {
-        viewModelScope.launch {
-            _studentError.value = null
-            when (val res = container.sessionManager.pinTeacherPublicKeyFromQr(rawJson)) {
-                is PinKeyResult.Success -> Unit
-                is PinKeyResult.Error -> _studentError.value = res.message
-            }
-        }
     }
 
     fun activateFromQr(

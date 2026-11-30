@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
+import com.picnicmode.app.BuildConfig
 import com.picnicmode.app.crypto.PicnicCrypto
 import com.picnicmode.app.data.ActiveSessionState
 import com.picnicmode.app.data.PicnicDao
@@ -19,7 +20,6 @@ import com.picnicmode.app.lock.PicnicForegroundService
 import com.picnicmode.app.qr.ChallengeQr
 import com.picnicmode.app.qr.ChallengeResponseQr
 import com.picnicmode.app.qr.QrPayload
-import com.picnicmode.app.qr.TeacherPublicKeyQr
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -71,13 +71,24 @@ class SessionManager(
     val reports: Flow<List<SessionReportEntity>> = dao.observeReports()
     val latestReport: Flow<SessionReportEntity?> = dao.observeLatestReport()
 
-    suspend fun pinTeacherPublicKeyFromQr(rawJson: String): PinKeyResult {
-        val parsed = TeacherPublicKeyQr.fromJson(rawJson)
-            ?: return PinKeyResult.Error("Invalid Teacher Public Key QR.")
-        return pinTeacherPublicKey(parsed.publicKeyBase64)
+    suspend fun resolveTrustedPublicKey(
+        isDebug: Boolean = BuildConfig.DEBUG,
+        pinnedBuildKey: String = BuildConfig.PINNED_TEACHER_KEY,
+    ): String? {
+        if (!isDebug) {
+            return pinnedBuildKey.trim().takeIf { it.isNotEmpty() }
+        }
+        return prefs.getPinnedTeacherPublicKey()?.trim()?.takeIf { it.isNotEmpty() }
+            ?: pinnedBuildKey.trim().takeIf { it.isNotEmpty() }
     }
 
-    suspend fun pinTeacherPublicKey(publicKeyBase64: String): PinKeyResult {
+    suspend fun pinTeacherPublicKey(
+        publicKeyBase64: String,
+        isDebug: Boolean = BuildConfig.DEBUG,
+    ): PinKeyResult {
+        if (!isDebug) {
+            return PinKeyResult.Error("Key pinning is locked to BuildConfig.PINNED_TEACHER_KEY in release builds.")
+        }
         if (prefs.activeSession.first().isActive) {
             return PinKeyResult.Error("Cannot change pinned public key during an active session.")
         }
@@ -96,8 +107,8 @@ class SessionManager(
         nowWallMs: Long = System.currentTimeMillis(),
         nowElapsedMs: Long = SystemClock.elapsedRealtime(),
     ): ActivationResult = sessionMutex.withLock {
-        val pinnedPubKey = prefs.getPinnedTeacherPublicKey()
-            ?: return ActivationResult.Error("No pinned Teacher Public Key. Scan the Teacher Public Key QR first.")
+        val pinnedPubKey = resolveTrustedPublicKey()
+            ?: return ActivationResult.Error("No pinned Teacher Public Key configured.")
 
         val payload = QrPayload.fromJson(rawQrJson)
             ?: return ActivationResult.Error("Invalid QR code format.")
@@ -235,7 +246,7 @@ class SessionManager(
         if (!state.isActive) {
             return UnlockResult.Error("No active Snapshot session.")
         }
-        val pinnedPubKey = prefs.getPinnedTeacherPublicKey()
+        val pinnedPubKey = resolveTrustedPublicKey()
             ?: return UnlockResult.Error("Pinned Teacher Public Key missing.")
 
         val response = ChallengeResponseQr.fromJson(rawResponseJson)

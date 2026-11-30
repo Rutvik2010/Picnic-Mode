@@ -20,6 +20,9 @@ android {
     namespace = "com.picnicmode.app"
     compileSdk = 34
 
+    val teacherPublicKey = (project.findProperty("TEACHER_PUBLIC_KEY_BASE64") as? String ?: "").trim()
+    val escapedTeacherKey = teacherPublicKey.replace("\\", "\\\\").replace("\"", "\\\"")
+
     defaultConfig {
         applicationId = "com.picnicmode.app"
         minSdk = 26
@@ -27,9 +30,23 @@ android {
         versionCode = 1
         versionName = "1.0.0"
 
+        buildConfigField("String", "PINNED_TEACHER_KEY", "\"$escapedTeacherKey\"")
+
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
+        }
+    }
+
+    flavorDimensions += "role"
+    productFlavors {
+        create("student") {
+            dimension = "role"
+            buildConfigField("Boolean", "IS_TEACHER_FLAVOR", "false")
+        }
+        create("teacher") {
+            dimension = "role"
+            buildConfigField("Boolean", "IS_TEACHER_FLAVOR", "true")
         }
     }
 
@@ -88,6 +105,20 @@ kotlin {
 ktlint {
     android.set(true)
     ignoreFailures.set(false)
+}
+
+gradle.taskGraph.whenReady {
+    val hasReleaseTask =
+        allTasks.any { task ->
+            task.project == project && task.name.contains("Release", ignoreCase = false)
+        }
+    val key = (project.findProperty("TEACHER_PUBLIC_KEY_BASE64") as? String ?: "").trim()
+    if (hasReleaseTask && key.isEmpty()) {
+        throw GradleException(
+            "TEACHER_PUBLIC_KEY_BASE64 must not be empty for release builds. " +
+                "Pass -PTEACHER_PUBLIC_KEY_BASE64=<base64> or set it in gradle.properties.",
+        )
+    }
 }
 
 dependencies {

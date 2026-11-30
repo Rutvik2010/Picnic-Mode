@@ -21,10 +21,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.picnicmode.app.BuildConfig
 import com.picnicmode.app.PicnicModeApplication
-import com.picnicmode.app.data.UserRole
 import com.picnicmode.app.ui.screens.OnboardingScreen
 import com.picnicmode.app.ui.screens.PicnicHomeScreen
-import com.picnicmode.app.ui.screens.RoleSelectionScreen
 import com.picnicmode.app.ui.screens.SessionReportScreen
 import com.picnicmode.app.ui.screens.StudentActivationScreen
 import com.picnicmode.app.ui.screens.TeacherScreen
@@ -57,9 +55,8 @@ class MainActivity : ComponentActivity() {
         val extras = extractDebugActivationExtras(intent, BuildConfig.DEBUG) ?: return
         extras.pinnedPublicKey?.let { key ->
             val app = application as PicnicModeApplication
-            // Debug-only convenience for automated emulator testing
             kotlinx.coroutines.runBlocking {
-                app.container.sessionManager.pinTeacherPublicKey(key)
+                app.container.sessionManager.pinTeacherPublicKey(key, BuildConfig.DEBUG)
             }
         }
         viewModel.activateFromQr(extras.rawQrJson, this)
@@ -70,7 +67,7 @@ class MainActivity : ComponentActivity() {
         viewModel.refreshDeviceState()
         val app = application as PicnicModeApplication
         if (viewModel.activeSession.value.isActive) {
-            app.container.lockController.applyLockLayers(
+            app.container.sessionManager.startLockAndService(
                 activity = this,
                 selectedMusicPackage = viewModel.selectedMusicPackage.value,
             )
@@ -103,11 +100,11 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun PicnicModeApp(viewModel: PicnicViewModel) {
-    val userRole by viewModel.userRole.collectAsStateWithLifecycle()
     val onboardingCompleted by viewModel.onboardingCompleted.collectAsStateWithLifecycle()
     val hasTeacherPin by viewModel.hasTeacherPin.collectAsStateWithLifecycle()
     val teacherUnlocked by viewModel.teacherUnlocked.collectAsStateWithLifecycle()
     val teacherError by viewModel.teacherError.collectAsStateWithLifecycle()
+    val teacherPublicKeyText by viewModel.teacherPublicKeyText.collectAsStateWithLifecycle()
     val teacherPublicKeyQr by viewModel.teacherPublicKeyQr.collectAsStateWithLifecycle()
     val generatedQrs by viewModel.generatedQrs.collectAsStateWithLifecycle()
     val signedChallengeResponseQr by viewModel.signedChallengeResponseQr.collectAsStateWithLifecycle()
@@ -133,6 +130,31 @@ fun PicnicModeApp(viewModel: PicnicViewModel) {
         val contentModifier = Modifier.padding(innerPadding)
 
         when {
+            BuildConfig.IS_TEACHER_FLAVOR -> {
+                TeacherScreen(
+                    hasPin = hasTeacherPin,
+                    isUnlocked = teacherUnlocked,
+                    errorMessage = teacherError,
+                    teacherPublicKeyText = teacherPublicKeyText,
+                    teacherPublicKeyQr = teacherPublicKeyQr,
+                    generatedQrs = generatedQrs,
+                    signedChallengeResponseQr = signedChallengeResponseQr,
+                    isBusy = isBusy,
+                    onSetupPin = { viewModel.setupTeacherPin(it) },
+                    onVerifyPin = { viewModel.verifyTeacherPin(it) },
+                    onValidateUnlockCode = { viewModel.validateUnlockCode(it) },
+                    onEvaluateStrength = { viewModel.evaluateUnlockStrength(it) },
+                    onGeneratePassphrase = { viewModel.generatePassphrase() },
+                    onGenerateQrs = { code, challengeOnly, endMs, names, count ->
+                        viewModel.generateQrs(code, challengeOnly, endMs, names, count)
+                    },
+                    onSignStudentChallenge = { viewModel.signStudentChallenge(it) },
+                    onClearSignedChallenge = { viewModel.clearSignedChallengeResponse() },
+                    onExportPng = { viewModel.exportSinglePngUri(it) },
+                    onExportPdf = { viewModel.exportAllPdfUri() },
+                    modifier = contentModifier,
+                )
+            }
             activeSession.isActive -> {
                 PicnicHomeScreen(
                     session = activeSession,
@@ -167,38 +189,6 @@ fun PicnicModeApp(viewModel: PicnicViewModel) {
                     modifier = contentModifier,
                 )
             }
-            userRole == UserRole.UNSET -> {
-                RoleSelectionScreen(
-                    onSelectTeacher = { viewModel.selectRole(UserRole.TEACHER) },
-                    onSelectStudent = { viewModel.selectRole(UserRole.STUDENT) },
-                    modifier = contentModifier,
-                )
-            }
-            userRole == UserRole.TEACHER -> {
-                TeacherScreen(
-                    hasPin = hasTeacherPin,
-                    isUnlocked = teacherUnlocked,
-                    errorMessage = teacherError,
-                    teacherPublicKeyQr = teacherPublicKeyQr,
-                    generatedQrs = generatedQrs,
-                    signedChallengeResponseQr = signedChallengeResponseQr,
-                    isBusy = isBusy,
-                    onSetupPin = { viewModel.setupTeacherPin(it) },
-                    onVerifyPin = { viewModel.verifyTeacherPin(it) },
-                    onValidateUnlockCode = { viewModel.validateUnlockCode(it) },
-                    onEvaluateStrength = { viewModel.evaluateUnlockStrength(it) },
-                    onGeneratePassphrase = { viewModel.generatePassphrase() },
-                    onGenerateQrs = { code, challengeOnly, endMs, names, count ->
-                        viewModel.generateQrs(code, challengeOnly, endMs, names, count)
-                    },
-                    onSignStudentChallenge = { viewModel.signStudentChallenge(it) },
-                    onClearSignedChallenge = { viewModel.clearSignedChallengeResponse() },
-                    onExportPng = { viewModel.exportSinglePngUri(it) },
-                    onExportPdf = { viewModel.exportAllPdfUri() },
-                    onSwitchRole = { viewModel.resetRoleIfInactive() },
-                    modifier = contentModifier,
-                )
-            }
             !onboardingCompleted || showOnboardingManually -> {
                 OnboardingScreen(
                     lockStatus = lockStatus,
@@ -220,13 +210,11 @@ fun PicnicModeApp(viewModel: PicnicViewModel) {
                     isBusy = isBusy,
                     hasPastReports = reports.isNotEmpty(),
                     onSelectMusicPackage = { viewModel.selectMusicPackage(it) },
-                    onTeacherKeyScanned = { viewModel.pinTeacherPublicKeyFromQr(it) },
                     onQrScanned = { raw, act ->
                         viewModel.activateFromQr(raw, act)
                     },
                     onOpenPermissions = { showOnboardingManually = true },
                     onOpenReports = { showReportsManually = true },
-                    onSwitchRole = { viewModel.resetRoleIfInactive() },
                     modifier = contentModifier,
                 )
             }

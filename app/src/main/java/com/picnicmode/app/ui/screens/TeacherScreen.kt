@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -42,8 +43,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -62,6 +65,7 @@ fun TeacherScreen(
     hasPin: Boolean,
     isUnlocked: Boolean,
     errorMessage: String?,
+    teacherPublicKeyText: String?,
     teacherPublicKeyQr: Bitmap?,
     generatedQrs: List<GeneratedStudentQr>,
     signedChallengeResponseQr: Bitmap?,
@@ -82,10 +86,10 @@ fun TeacherScreen(
     onClearSignedChallenge: () -> Unit,
     onExportPng: suspend (GeneratedStudentQr) -> Uri,
     onExportPdf: suspend () -> Uri?,
-    onSwitchRole: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
 
     if (!isUnlocked) {
@@ -140,10 +144,6 @@ fun TeacherScreen(
             ) {
                 Text(if (hasPin) "Unlock" else "Save PIN")
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            TextButton(onClick = onSwitchRole) {
-                Text("Switch Role")
-            }
         }
         return
     }
@@ -178,27 +178,26 @@ fun TeacherScreen(
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "Teacher QR Generator",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-            )
-            TextButton(onClick = onSwitchRole) {
-                Text("Switch Role")
-            }
-        }
+        Text(
+            text = "Teacher QR Generator",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+        )
 
-        if (teacherPublicKeyQr != null) {
+        if (teacherPublicKeyQr != null || teacherPublicKeyText != null) {
             OutlinedButton(
                 onClick = { showPublicKeyQr = !showPublicKeyQr },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("toggle_teacher_pubkey_btn"),
             ) {
-                Text(if (showPublicKeyQr) "Hide Teacher Public Key QR" else "Show Teacher Public Key QR (For Student Pinning)")
+                Text(
+                    if (showPublicKeyQr) {
+                        "Hide Teacher Public Key"
+                    } else {
+                        "Show Teacher Public Key (Text & QR for TEACHER_PUBLIC_KEY_BASE64)"
+                    },
+                )
             }
             if (showPublicKeyQr) {
                 Card(modifier = Modifier.fillMaxWidth()) {
@@ -207,17 +206,36 @@ fun TeacherScreen(
                             .fillMaxWidth()
                             .padding(14.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = "Students scan this once to pin your key",
+                            text = "Paste into gradle.properties as TEACHER_PUBLIC_KEY_BASE64:",
                             style = MaterialTheme.typography.bodySmall,
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Image(
-                            bitmap = teacherPublicKeyQr.asImageBitmap(),
-                            contentDescription = "Teacher Public Key QR",
-                            modifier = Modifier.size(200.dp),
-                        )
+                        if (teacherPublicKeyText != null) {
+                            SelectionContainer {
+                                Text(
+                                    text = teacherPublicKeyText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.testTag("teacher_pubkey_text"),
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(teacherPublicKeyText))
+                                    Toast.makeText(context, "Public key copied", Toast.LENGTH_SHORT).show()
+                                },
+                            ) {
+                                Text("Copy Public Key")
+                            }
+                        }
+                        if (teacherPublicKeyQr != null) {
+                            Image(
+                                bitmap = teacherPublicKeyQr.asImageBitmap(),
+                                contentDescription = "Teacher Public Key QR",
+                                modifier = Modifier.size(200.dp),
+                            )
+                        }
                     }
                 }
             }

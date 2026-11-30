@@ -57,20 +57,40 @@ A normal Android app **cannot hard-lock a phone** against a determined user. Sna
 
 ---
 
+## How the School Sets Up Trust
+
+Snapshot uses **separate `teacher` and `student` build flavors** and **compile-time ECDSA P-256 public-key pinning** so students cannot replace or bypass the trusted teacher key on their device:
+
+1. **Generate the key on the teacher phone:**
+   - Build/install the **`teacher` flavor** (`assembleTeacherRelease`) on the teacher's phone.
+   - Open Snapshot, set the **Teacher PIN**, and tap **Show Teacher Public Key (Text & QR for `TEACHER_PUBLIC_KEY_BASE64`)**.
+   - The ECDSA P-256 private key is generated inside **Android Keystore** and never leaves the teacher's device.
+2. **Build the student APK with the pinned key:**
+   - Copy the teacher's Base64 public key into `gradle.properties` as `TEACHER_PUBLIC_KEY_BASE64=...` (or pass `-PTEACHER_PUBLIC_KEY_BASE64=...` on the command line).
+   - Build the **`student` release APK**:
+     ```bash
+     ./gradlew assembleStudentRelease -PTEACHER_PUBLIC_KEY_BASE64="<base64-key>"
+     ```
+   - Release builds **fail with a Gradle error** if `TEACHER_PUBLIC_KEY_BASE64` is empty.
+   - In release builds, `BuildConfig.PINNED_TEACHER_KEY` is the **only** trusted key (no Trust QR scanning, no DataStore override).
+3. **Distribute to students:**
+   - Distribute `app-student-release.apk` (copied to `app-release.apk`). The student flavor contains **no teacher role, no key generation, and no QR signing UI**.
+
+---
+
 ## How Teacher & Student Flows Work
 
-### Teacher Flow
-1. Select **I am a Teacher** and set a **Teacher PIN** (stored as a PBKDF2-HMAC-SHA256 hash).
-2. Share the **Teacher Public Key QR** (ECDSA P-256 key generated in **Android Keystore**) once so student devices can pin it.
-3. Choose an unlock mode:
+### Teacher Flow (`teacher` flavor)
+1. Set a **Teacher PIN** (stored as a PBKDF2-HMAC-SHA256 hash).
+2. Choose an unlock mode:
    - **Mode A (Unlock Code):** Enter a school unlock code (minimum 8 characters; common codes like `1234`, `password`, `picnic`, `school` are rejected), use the live **strength meter**, or tap **Generate 4-Word Passphrase**. The QR stores **only `unlockHash` (PBKDF2-HMAC-SHA256, 600,000 iterations) + random `unlockSalt`**—the plain code never appears in the QR, logs, or storage.
    - **Mode B (Challenge-Response Only):** No unlock code or hash is stored on the student phone (`unlockHash = null`).
-4. Choose the **Session Duration** (end time), enter student names (or a count), and tap **Generate Signed QRs**. Each QR `{studentId, name, startTime, endTime, nonce, unlockSalt, unlockHash, iterations, signature}` is signed with the teacher's Android Keystore ECDSA private key.
-5. Export individual **PNG** passes or a multi-page printable **PDF**.
+3. Choose the **Session Duration** (end time), enter student names (or a count), and tap **Generate Signed QRs**. Each QR `{studentId, name, startTime, endTime, nonce, unlockSalt, unlockHash, iterations, signature}` is signed with the teacher's Android Keystore ECDSA private key.
+4. Export individual **PNG** passes or a multi-page printable **PDF**.
 
-### Student Flow
-1. Select **I am a Student** and complete permissions onboarding.
-2. **Pin the Teacher Public Key** once by scanning the Teacher Public Key QR (no typed activation code).
+### Student Flow (`student` flavor)
+1. Complete permissions onboarding.
+2. Confirm the **Pinned School Public Key** (compiled into `BuildConfig.PINNED_TEACHER_KEY`; no typed activation code, no key-pinning override).
 3. Pick one **Music app** from the installed apps detected on the phone.
 4. Scan the teacher's signed QR pass with the in-app **CameraX + ZXing** scanner (or import a QR image).
 5. The app verifies the ECDSA signature against the pinned public key and rejects forged, tampered, expired, or already-used (replayed `nonce`) QRs.

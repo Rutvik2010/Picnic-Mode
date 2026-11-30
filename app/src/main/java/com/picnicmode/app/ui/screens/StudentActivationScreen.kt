@@ -25,14 +25,12 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -45,12 +43,6 @@ import com.picnicmode.app.qr.QrDecoder
 import com.picnicmode.app.ui.components.LockStatusCard
 import com.picnicmode.app.ui.components.QrCameraScanner
 
-private enum class ScanTarget {
-    NONE,
-    TEACHER_KEY,
-    ACTIVATION_QR,
-}
-
 @Composable
 fun StudentActivationScreen(
     lockStatus: LockLayerStatus,
@@ -61,17 +53,14 @@ fun StudentActivationScreen(
     isBusy: Boolean,
     hasPastReports: Boolean,
     onSelectMusicPackage: (String) -> Unit,
-    onTeacherKeyScanned: (rawJson: String) -> Unit,
     onQrScanned: (rawJson: String, activity: Activity?) -> Unit,
     onOpenPermissions: () -> Unit,
     onOpenReports: () -> Unit,
-    onSwitchRole: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
-    var activeScanTarget by rememberSaveable { mutableStateOf(ScanTarget.NONE) }
-    var imagePickTarget by rememberSaveable { mutableStateOf(ScanTarget.ACTIVATION_QR) }
+    var scannerActive by rememberSaveable { mutableStateOf(false) }
     var localDecodeError by remember { mutableStateOf<String?>(null) }
 
     var hasCameraPermission by remember {
@@ -85,7 +74,7 @@ fun StudentActivationScreen(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         hasCameraPermission = granted
-        if (!granted) activeScanTarget = ScanTarget.NONE
+        if (granted) scannerActive = true
     }
 
     val pickImageLauncher = rememberLauncherForActivityResult(
@@ -108,11 +97,7 @@ fun StudentActivationScreen(
 
             val decoded = bitmap?.let { QrDecoder.decodeBitmap(it) }
             if (decoded != null) {
-                if (imagePickTarget == ScanTarget.TEACHER_KEY) {
-                    onTeacherKeyScanned(decoded)
-                } else {
-                    onQrScanned(decoded, activity)
-                }
+                onQrScanned(decoded, activity)
             } else {
                 localDecodeError = "Could not find a valid QR code in that image."
             }
@@ -126,20 +111,11 @@ fun StudentActivationScreen(
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "Activate Snapshot",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-            )
-            TextButton(onClick = onSwitchRole) {
-                Text("Switch Role")
-            }
-        }
+        Text(
+            text = "Activate Snapshot",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+        )
 
         LockStatusCard(status = lockStatus)
 
@@ -166,54 +142,27 @@ fun StudentActivationScreen(
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = "1. Pinned Teacher Public Key",
+                    text = "1. Pinned School Public Key",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
                     text = if (pinnedTeacherPublicKey != null) {
-                        "Pinned (${pinnedTeacherPublicKey.take(18)}…)"
+                        "Pinned in APK (${pinnedTeacherPublicKey.take(18)}…)"
                     } else {
-                        "Not pinned yet. Scan the Teacher Public Key QR once."
+                        "Missing TEACHER_PUBLIC_KEY_BASE64 in build."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (pinnedTeacherPublicKey != null) {
                         MaterialTheme.colorScheme.primary
                     } else {
-                        MaterialTheme.colorScheme.tertiary
+                        MaterialTheme.colorScheme.error
                     },
                     modifier = Modifier.testTag("pinned_key_status"),
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            activeScanTarget = ScanTarget.TEACHER_KEY
-                            if (!hasCameraPermission) {
-                                cameraPermLauncher.launch(Manifest.permission.CAMERA)
-                            }
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("scan_teacher_key_btn"),
-                    ) {
-                        Text(if (pinnedTeacherPublicKey == null) "Scan Key QR" else "Re-pin Key")
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            imagePickTarget = ScanTarget.TEACHER_KEY
-                            pickImageLauncher.launch("image/*")
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text("Key Image")
-                    }
-                }
             }
         }
 
@@ -268,23 +217,18 @@ fun StudentActivationScreen(
             }
         }
 
-        if (activeScanTarget != ScanTarget.NONE && hasCameraPermission) {
+        if (scannerActive && hasCameraPermission) {
             QrCameraScanner(
                 onCodeDetected = { raw ->
-                    val target = activeScanTarget
-                    activeScanTarget = ScanTarget.NONE
-                    if (target == ScanTarget.TEACHER_KEY) {
-                        onTeacherKeyScanned(raw)
-                    } else {
-                        onQrScanned(raw, activity)
-                    }
+                    scannerActive = false
+                    onQrScanned(raw, activity)
                 },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(260.dp),
             )
             OutlinedButton(
-                onClick = { activeScanTarget = ScanTarget.NONE },
+                onClick = { scannerActive = false },
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text("Stop Camera")
@@ -292,8 +236,9 @@ fun StudentActivationScreen(
         } else {
             Button(
                 onClick = {
-                    activeScanTarget = ScanTarget.ACTIVATION_QR
-                    if (!hasCameraPermission) {
+                    if (hasCameraPermission) {
+                        scannerActive = true
+                    } else {
                         cameraPermLauncher.launch(Manifest.permission.CAMERA)
                     }
                 },
@@ -308,10 +253,7 @@ fun StudentActivationScreen(
         }
 
         OutlinedButton(
-            onClick = {
-                imagePickTarget = ScanTarget.ACTIVATION_QR
-                pickImageLauncher.launch("image/*")
-            },
+            onClick = { pickImageLauncher.launch("image/*") },
             enabled = !isBusy && pinnedTeacherPublicKey != null,
             modifier = Modifier.fillMaxWidth(),
         ) {

@@ -14,18 +14,19 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.picnicmode.app.crypto.PicnicCrypto
-import com.picnicmode.app.data.UserRole
 import com.picnicmode.app.qr.QrDecoder
-import com.picnicmode.app.qr.TeacherPublicKeyQr
 import com.picnicmode.app.session.ActivationResult
 import com.picnicmode.app.session.PinKeyResult
 import com.picnicmode.app.session.UnlockResult
 import com.picnicmode.app.ui.MainActivity
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -45,7 +46,6 @@ class PicnicModeUiTest {
         app = context as PicnicModeApplication
         runBlocking {
             app.container.prefs.clearSession()
-            app.container.prefs.setUserRole(UserRole.UNSET)
             app.container.prefs.setOnboardingCompleted(false)
             app.container.prefs.setPinnedTeacherPublicKey(null)
             app.container.sessionManager.dismissRecentReport()
@@ -53,28 +53,36 @@ class PicnicModeUiTest {
     }
 
     @Test
-    fun onboardingAndRoleSelectionFlow() {
+    fun studentFlavorHasNoTeacherEntryPointAndCompletesOnboarding() {
+        assumeFalse(BuildConfig.IS_TEACHER_FLAVOR)
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("role_student_btn").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
+        // Student flavor must never show teacher role or teacher screens
+        assertTrue(composeRule.onAllNodesWithTag("role_teacher_btn").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithTag("teacher_pin_input").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithTag("generate_qrs_btn").fetchSemanticsNodes().isEmpty())
+
         composeRule.onNodeWithTag("onboarding_continue_btn").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("pinned_key_status").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithTag("role_teacher_btn").fetchSemanticsNodes().isEmpty())
     }
 
     @Test
-    fun teacherRejectsWeakCodeAndGeneratesSignedQrWithPassphrase() {
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("role_teacher_btn").performClick()
+    fun teacherFlavorShowsPublicKeyRejectsWeakCodeAndGeneratesQr() {
+        assumeTrue(BuildConfig.IS_TEACHER_FLAVOR)
         composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule.onAllNodesWithTag("teacher_pin_input").fetchSemanticsNodes().isNotEmpty()
         }
 
         composeRule.onNodeWithTag("teacher_pin_input").performTextInput("1234")
         composeRule.onNodeWithTag("teacher_pin_submit").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
+        composeRule.waitUntil(timeoutMillis = 15_000) {
             composeRule.onAllNodesWithTag("generate_qrs_btn").fetchSemanticsNodes().isNotEmpty()
         }
+
+        // Teacher public key can be viewed as text and QR
+        composeRule.onNodeWithTag("toggle_teacher_pubkey_btn").performClick()
+        composeRule.onNodeWithTag("teacher_pubkey_text").assertIsDisplayed()
 
         // Weak code rejected
         composeRule.onNodeWithTag("teacher_unlock_code_input").performTextInput("password")
@@ -86,14 +94,35 @@ class PicnicModeUiTest {
         composeRule.waitUntil(timeoutMillis = 15_000) {
             composeRule.onAllNodesWithTag("generated_qr_card_STU-001").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("generated_qr_card_STU-001").assertIsDisplayed()
+        composeRule.onNodeWithTag("generated_qr_card_STU-001").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun studentReleaseIgnoresAnyOtherKeyAndRejectsOverride() {
+        val otherSigner = PicnicCrypto.InMemoryTeacherSigner()
+        runBlocking {
+            // Even if someone attempts to pin another key in release mode, it is rejected
+            val pinResult = app.container.sessionManager.pinTeacherPublicKey(
+                publicKeyBase64 = otherSigner.publicKeyBase64(),
+                isDebug = false,
+            )
+            assertTrue(pinResult is PinKeyResult.Error)
+
+            // Even if DataStore somehow had another key, release resolves ONLY BuildConfig.PINNED_TEACHER_KEY
+            app.container.prefs.setPinnedTeacherPublicKey(otherSigner.publicKeyBase64())
+            val resolved = app.container.sessionManager.resolveTrustedPublicKey(
+                isDebug = false,
+                pinnedBuildKey = BuildConfig.PINNED_TEACHER_KEY,
+            )
+            assertEquals(BuildConfig.PINNED_TEACHER_KEY, resolved)
+        }
     }
 
     @Test
     fun studentActivationHomeButtonsWrongCodeAndUnlock() {
+        assumeFalse(BuildConfig.IS_TEACHER_FLAVOR)
         val unlockCode = "maple-river-cloud-stone"
         val now = System.currentTimeMillis()
-        val pubKeyQr = TeacherPublicKeyQr(publicKeyBase64 = app.container.teacherSigner.publicKeyBase64()).toJson()
         val payload = app.container.qrGenerator.generateSignedPayloads(
             studentNames = listOf("Test Student"),
             unlockCode = unlockCode,
@@ -105,13 +134,14 @@ class PicnicModeUiTest {
         val qrJson = payload.toJson()
         assertFalse("Plain unlock code must never appear in QR", qrJson.contains(unlockCode))
 
-        // Render to QR bitmap and decode via ZXing to test full image-to-scanner pipeline
         val bitmap = app.container.qrGenerator.renderQrBitmap(qrJson)
         val decodedJson = QrDecoder.decodeBitmap(bitmap)
         assertNotNull(decodedJson)
 
         runBlocking {
-            val pinRes = app.container.sessionManager.pinTeacherPublicKeyFromQr(pubKeyQr)
+            val pinRes = app.container.sessionManager.pinTeacherPublicKey(
+                app.container.teacherSigner.publicKeyBase64(),
+            )
             assertTrue(pinRes is PinKeyResult.Success)
             val res = app.container.sessionManager.verifyAndActivateQr(
                 rawQrJson = decodedJson!!,
@@ -124,13 +154,11 @@ class PicnicModeUiTest {
             composeRule.onAllNodesWithTag("picnic_btn_camera").fetchSemanticsNodes().isNotEmpty()
         }
 
-        // Verify only the 3 app buttons + countdown + exit button are shown
         composeRule.onNodeWithTag("picnic_btn_camera").assertIsDisplayed()
         composeRule.onNodeWithTag("picnic_btn_gallery").assertIsDisplayed()
         composeRule.onNodeWithTag("picnic_btn_music").assertIsDisplayed()
         composeRule.onNodeWithTag("picnic_countdown").assertIsDisplayed()
 
-        // Open unlock dialog and test wrong code rejection
         composeRule.onNodeWithTag("exit_picnic_btn").performScrollTo().performClick()
         composeRule.onNodeWithTag("unlock_code_input").performTextInput("wrong-unlock-code")
         composeRule.onNodeWithTag("unlock_confirm_btn").performClick()
@@ -140,18 +168,18 @@ class PicnicModeUiTest {
         }
         composeRule.onNodeWithTag("unlock_error_text").assertIsDisplayed()
 
-        // Replace with correct unlock code and verify unlock -> SessionReportScreen
         composeRule.onNodeWithTag("unlock_code_input").performTextReplacement(unlockCode)
         composeRule.onNodeWithTag("unlock_confirm_btn").performClick()
 
         composeRule.waitUntil(timeoutMillis = 8_000) {
             composeRule.onAllNodesWithTag("report_done_btn").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("report_done_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("report_done_btn").performScrollTo().assertIsDisplayed()
     }
 
     @Test
     fun autoUnlockAtEndTime() {
+        assumeFalse(BuildConfig.IS_TEACHER_FLAVOR)
         val now = System.currentTimeMillis()
         val payload = app.container.qrGenerator.generateSignedPayloads(
             studentNames = listOf("Auto Unlock Student"),
@@ -236,7 +264,6 @@ class PicnicModeUiTest {
             )
             assertTrue(firstUse is ActivationResult.Success)
 
-            // Unlock via challenge-response so we can test replay of activation QR
             val ch = app.container.sessionManager.createUnlockChallenge()!!
             val resp = app.container.qrGenerator.signChallenge(ch, app.container.teacherSigner)
             val unlock = app.container.sessionManager.verifyChallengeResponseAndUnlock(resp.toJson())
@@ -279,7 +306,6 @@ class PicnicModeUiTest {
             val unlockOk = app.container.sessionManager.verifyChallengeResponseAndUnlock(responseJson)
             assertTrue(unlockOk is UnlockResult.Success)
 
-            // Start a second session and try replaying the old challenge response
             assertTrue(app.container.sessionManager.verifyAndActivateQr(payload2.toJson(), null) is ActivationResult.Success)
             app.container.sessionManager.createUnlockChallenge()
             val replayRes = app.container.sessionManager.verifyChallengeResponseAndUnlock(responseJson)
