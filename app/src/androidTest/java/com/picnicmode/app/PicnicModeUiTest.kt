@@ -178,6 +178,40 @@ class PicnicModeUiTest {
     }
 
     @Test
+    fun relockAfterEarlyUnlockWorksWithNewQrWhileOldQrReplayIsRejected() {
+        assumeFalse(BuildConfig.IS_TEACHER_FLAVOR)
+        val unlockCode = "trip-code-2026"
+        val now = System.currentTimeMillis()
+        val firstQr = app.container.qrGenerator.generateSignedPayloads(
+            studentNames = listOf("Relock Student"),
+            unlockCode = unlockCode,
+            startTimeMs = now,
+            endTimeMs = now + 120_000L,
+            signer = app.container.teacherSigner,
+        ).first()
+        val secondQr = app.container.qrGenerator.generateSignedPayloads(
+            studentNames = listOf("Relock Student"),
+            unlockCode = "second-code-99",
+            startTimeMs = now,
+            endTimeMs = now + 120_000L,
+            signer = app.container.teacherSigner,
+        ).first()
+
+        runBlocking {
+            app.container.sessionManager.pinTeacherPublicKey(app.container.teacherSigner.publicKeyBase64())
+            assertTrue(app.container.sessionManager.verifyAndActivateQr(firstQr.toJson(), null) is ActivationResult.Success)
+            assertTrue(app.container.sessionManager.attemptUnlock(unlockCode) is UnlockResult.Success)
+
+            // Replaying the old QR must be rejected
+            assertTrue(app.container.sessionManager.verifyAndActivateQr(firstQr.toJson(), null) is ActivationResult.Error)
+
+            // Re-locking with a fresh signed QR succeeds
+            assertTrue(app.container.sessionManager.verifyAndActivateQr(secondQr.toJson(), null) is ActivationResult.Success)
+            assertTrue(app.container.sessionManager.attemptUnlock("second-code-99") is UnlockResult.Success)
+        }
+    }
+
+    @Test
     fun autoUnlockAtEndTime() {
         assumeFalse(BuildConfig.IS_TEACHER_FLAVOR)
         val now = System.currentTimeMillis()

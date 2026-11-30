@@ -79,13 +79,14 @@ class PicnicCryptoTest {
     }
 
     @Test
-    fun `weak and common unlock codes are rejected and 4-word passphrase passes`() {
+    fun `weak and common unlock codes are rejected and 4-char non-common or 4-word passphrase passes`() {
+        assertFalse(crypto.validateUnlockCode("abc").isValid)
         assertFalse(crypto.validateUnlockCode("1234").isValid)
-        assertFalse(crypto.validateUnlockCode("short").isValid)
         assertFalse(crypto.validateUnlockCode("password").isValid)
         assertFalse(crypto.validateUnlockCode("Picnic2026").isValid)
         assertFalse(crypto.validateUnlockCode("school123").isValid)
         assertFalse(crypto.validateUnlockCode("12345678").isValid)
+        assertTrue(crypto.validateUnlockCode("K9X2").isValid)
 
         val passphrase = crypto.generatePassphrase(4)
         assertEquals(4, passphrase.split("-").size)

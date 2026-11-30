@@ -138,11 +138,11 @@ class SessionManager(
             ),
         )
 
-        if (payload.unlockHash != null && payload.unlockSalt != null) {
+        if (payload.unlockCodeHash != null && payload.unlockCodeSalt != null) {
             prefs.setSchoolCodeHash(
                 PicnicCrypto.SecretHash(
-                    hashBase64 = payload.unlockHash,
-                    saltBase64 = payload.unlockSalt,
+                    hashBase64 = payload.unlockCodeHash,
+                    saltBase64 = payload.unlockCodeSalt,
                     iterations = payload.iterations,
                 ),
             )

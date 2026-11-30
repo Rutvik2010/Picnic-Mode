@@ -12,8 +12,8 @@ data class QrPayload(
     val startTime: Long,
     val endTime: Long,
     val nonce: String,
-    val unlockHash: String? = null,
-    val unlockSalt: String? = null,
+    val unlockCodeHash: String? = null,
+    val unlockCodeSalt: String? = null,
     val iterations: Int = PicnicCrypto.DEFAULT_ITERATIONS,
     val signature: String,
 ) {
@@ -23,8 +23,8 @@ data class QrPayload(
         startTime = startTime,
         endTime = endTime,
         nonce = nonce,
-        unlockHash = unlockHash,
-        unlockSalt = unlockSalt,
+        unlockHash = unlockCodeHash,
+        unlockSalt = unlockCodeSalt,
         iterations = iterations,
     )
 
@@ -39,8 +39,8 @@ data class QrPayload(
         fun fromJson(raw: String): QrPayload? {
             return try {
                 val parsed = json.decodeFromString<QrPayload>(raw.trim())
-                val hashPairValid = (parsed.unlockHash == null && parsed.unlockSalt == null) ||
-                    (!parsed.unlockHash.isNullOrBlank() && !parsed.unlockSalt.isNullOrBlank())
+                val hashPairValid = (parsed.unlockCodeHash == null && parsed.unlockCodeSalt == null) ||
+                    (!parsed.unlockCodeHash.isNullOrBlank() && !parsed.unlockCodeSalt.isNullOrBlank())
                 if (parsed.studentId.isBlank() ||
                     parsed.name.isBlank() ||
                     parsed.nonce.isBlank() ||

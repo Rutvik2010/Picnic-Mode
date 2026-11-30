@@ -19,8 +19,8 @@ class QrPayloadTest {
             startTime = 1000L,
             endTime = 5000L,
             nonce = "abc123",
-            unlockHash = hash.hashBase64,
-            unlockSalt = hash.saltBase64,
+            unlockCodeHash = hash.hashBase64,
+            unlockCodeSalt = hash.saltBase64,
             signature = "c2ln",
         )
         val json = payload.toJson()
@@ -31,15 +31,15 @@ class QrPayloadTest {
     }
 
     @Test
-    fun `mode B payload with null unlockHash round trips`() {
+    fun `mode B payload with null unlockCodeHash round trips`() {
         val payload = QrPayload(
             studentId = "STU-002",
             name = "Bob",
             startTime = 1000L,
             endTime = 5000L,
             nonce = "xyz789",
-            unlockHash = null,
-            unlockSalt = null,
+            unlockCodeHash = null,
+            unlockCodeSalt = null,
             signature = "c2ln",
         )
         val decoded = QrPayload.fromJson(payload.toJson())
@@ -55,8 +55,8 @@ class QrPayloadTest {
             startTime = 5000L,
             endTime = 1000L,
             nonce = "abc",
-            unlockHash = null,
-            unlockSalt = null,
+            unlockCodeHash = null,
+            unlockCodeSalt = null,
             signature = "c2ln",
         )
         assertNull(QrPayload.fromJson(badTime.toJson()))

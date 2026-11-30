@@ -63,8 +63,8 @@ class QrGenerator(
                 startTime = startTimeMs,
                 endTime = endTimeMs,
                 nonce = nonce,
-                unlockHash = secretHash?.hashBase64,
-                unlockSalt = secretHash?.saltBase64,
+                unlockCodeHash = secretHash?.hashBase64,
+                unlockCodeSalt = secretHash?.saltBase64,
                 iterations = iterCount,
                 signature = signature,
             )

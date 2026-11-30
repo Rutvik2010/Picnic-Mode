@@ -315,7 +315,7 @@ class PicnicCrypto(
     companion object {
         const val MIN_ITERATIONS = 600_000
         const val DEFAULT_ITERATIONS = 600_000
-        const val MIN_UNLOCK_CODE_LENGTH = 8
+        const val MIN_UNLOCK_CODE_LENGTH = 4
         const val DEFAULT_KEY_ALIAS = "snapshot_teacher_signing_key"
         private const val KEY_LENGTH_BITS = 256
         private const val SALT_BYTES = 16

@@ -262,7 +262,7 @@ fun TeacherScreen(
             OutlinedTextField(
                 value = unlockCode,
                 onValueChange = { unlockCode = it },
-                label = { Text("School Unlock Code (min 8 chars)") },
+                label = { Text("School Unlock Code (min 4 chars)") },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()

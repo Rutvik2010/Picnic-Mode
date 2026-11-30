@@ -230,14 +230,14 @@ fun PicnicHomeScreen(
         ) {
             Icon(Icons.Default.LockOpen, contentDescription = null)
             Spacer(modifier = Modifier.padding(4.dp))
-            Text("Exit Snapshot")
+            Text("Unlock with School Code")
         }
     }
 
     if (showUnlockDialog) {
         AlertDialog(
             onDismissRequest = { showUnlockDialog = false },
-            title = { Text("Exit Snapshot") },
+            title = { Text("Unlock with School Code") },
             text = {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -248,7 +248,7 @@ fun PicnicHomeScreen(
                         OutlinedTextField(
                             value = unlockCodeInput,
                             onValueChange = { unlockCodeInput = it },
-                            label = { Text("Unlock Code") },
+                            label = { Text("School Unlock Code") },
                             singleLine = true,
                             modifier = Modifier
                                 .fillMaxWidth()
