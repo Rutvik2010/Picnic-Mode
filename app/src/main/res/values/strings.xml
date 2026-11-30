@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Picnic Mode</string>
-    <string name="device_admin_description">Enables Lock Task mode during active school picnic sessions.</string>
-    <string name="accessibility_service_label">Picnic Mode Watchdog</string>
-    <string name="accessibility_service_description">Detects when a non-allowed app is opened during an active Picnic Mode session and returns to Picnic Mode.</string>
+    <string name="app_name">Snapshot</string>
+    <string name="device_admin_description">Enables Lock Task mode during active school trip Snapshot sessions.</string>
+    <string name="accessibility_service_label">Snapshot Watchdog</string>
+    <string name="accessibility_service_description">Detects when a non-allowed app is opened during an active Snapshot session and returns to Snapshot.</string>
 </resources>

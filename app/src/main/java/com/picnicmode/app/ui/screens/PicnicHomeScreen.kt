@@ -61,7 +61,7 @@ fun PicnicHomeScreen(
     onClearUnlockError: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // Block hardware/gesture Back button during active Picnic Mode
+    // Block hardware/gesture Back button during active Snapshot session
     BackHandler(enabled = true) { }
 
     val context = LocalContext.current
@@ -79,7 +79,7 @@ fun PicnicHomeScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text(
-            text = "Picnic Mode • ${session.studentName}",
+            text = "Snapshot • ${session.studentName}",
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.primary,
@@ -197,17 +197,17 @@ fun PicnicHomeScreen(
         ) {
             Icon(Icons.Default.LockOpen, contentDescription = null)
             Spacer(modifier = Modifier.padding(4.dp))
-            Text("Exit Picnic Mode")
+            Text("Exit Snapshot")
         }
     }
 
     if (showUnlockDialog) {
         AlertDialog(
             onDismissRequest = { showUnlockDialog = false },
-            title = { Text("Exit Picnic Mode") },
+            title = { Text("Exit Snapshot") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Enter the school unlock code to end Picnic Mode early.")
+                    Text("Enter the school unlock code to end Snapshot early.")
                     OutlinedTextField(
                         value = unlockCodeInput,
                         onValueChange = { unlockCodeInput = it },

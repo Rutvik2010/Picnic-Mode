@@ -106,7 +106,7 @@ fun OnboardingScreen(
             fontWeight = FontWeight.Bold,
         )
         Text(
-            text = "Picnic Mode uses multiple lock layers. Enable the permissions below for strongest protection.",
+            text = "Snapshot uses multiple restriction layers. Enable the permissions below so the device stays restricted and supervised.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

@@ -130,7 +130,7 @@ class SessionManager(
     ): UnlockResult = sessionMutex.withLock {
         val state = prefs.activeSession.first()
         if (!state.isActive) {
-            return UnlockResult.Error("No active Picnic Mode session.")
+            return UnlockResult.Error("No active Snapshot session.")
         }
 
         if (SessionPolicy.isLockedOut(state.lockoutUntilElapsedMs, nowElapsedMs)) {

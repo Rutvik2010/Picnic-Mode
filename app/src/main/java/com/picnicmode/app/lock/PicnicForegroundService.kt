@@ -47,7 +47,7 @@ class PicnicForegroundService : Service() {
             return START_NOT_STICKY
         }
 
-        val notification = buildNotification("Picnic Mode is active")
+        val notification = buildNotification("Snapshot is active")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
                 NOTIFICATION_ID,
@@ -82,7 +82,7 @@ class PicnicForegroundService : Service() {
                     val notifManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                     notifManager.notify(
                         NOTIFICATION_ID,
-                        buildNotification("Picnic Mode active • $remainingText left"),
+                        buildNotification("Snapshot active • $remainingText left"),
                     )
                     if (eval.isExpired) {
                         val launchIntent = Intent(this@PicnicForegroundService, MainActivity::class.java).apply {
@@ -145,10 +145,10 @@ class PicnicForegroundService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Picnic Mode Session",
+                "Snapshot Session",
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "Keeps Picnic Mode active and shows remaining time."
+                description = "Keeps Snapshot active and shows remaining time."
             }
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(channel)

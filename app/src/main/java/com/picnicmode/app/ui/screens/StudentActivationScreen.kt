@@ -130,7 +130,7 @@ fun StudentActivationScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Activate Picnic Mode",
+                text = "Activate Snapshot",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
             )

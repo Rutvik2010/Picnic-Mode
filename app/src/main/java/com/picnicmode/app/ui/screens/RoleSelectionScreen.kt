@@ -40,7 +40,7 @@ fun RoleSelectionScreen(
         verticalArrangement = Arrangement.Center,
     ) {
         Text(
-            text = "Picnic Mode",
+            text = "Snapshot",
             style = MaterialTheme.typography.headlineLarge,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.primary,

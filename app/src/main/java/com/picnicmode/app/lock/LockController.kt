@@ -37,9 +37,9 @@ data class LockLayerStatus(
 
     val summaryLabel: String
         get() = when (strength) {
-            LockStrength.FULL_LOCK_TASK -> "Fully Locked (Device Owner Lock Task)"
-            LockStrength.STRONG_LAYERED -> "Layered Lock Active (Launcher + Watchdog — Not Device Owner)"
-            LockStrength.PARTIAL -> "Partial Lock (Some layers disabled — easily bypassed)"
+            LockStrength.FULL_LOCK_TASK -> "Restricted and Supervised (Device Owner Lock Task)"
+            LockStrength.STRONG_LAYERED -> "Restricted and Supervised (Launcher + Watchdog — Not Device Owner)"
+            LockStrength.PARTIAL -> "Partial Restriction (Some layers disabled — easily bypassed)"
         }
 }
 

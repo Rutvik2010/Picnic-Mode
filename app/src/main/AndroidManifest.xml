@@ -109,7 +109,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Monitors foreground apps during active Picnic Mode session to enforce student focus lock." />
+                android:value="Monitors foreground apps during active Snapshot session to keep device restricted and supervised." />
         </service>
 
         <receiver

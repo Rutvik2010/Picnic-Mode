@@ -1,63 +1,102 @@
-# Testing Report — Picnic Mode
+# Testing Report — Snapshot
 
-All automated tests, lint checks, and release APK verification were executed against **API 34 (`PicnicMode_API_34` x86_64 emulator running Android 14)** and **Gradle 9.6.0 / AGP 9.5.3 / Kotlin 2.4.20**.
-
----
-
-## 1. Unit Tests (`./gradlew testDebugUnitTest`)
-
-**Result:** **PASSED** (0 failures, 0 skipped)
-
-| Test Class | What Was Tested | Result |
-| :--- | :--- | :--- |
-| `PicnicCryptoTest` | PBKDF2-HMAC-SHA256 (>= 100,000 iterations enforcement), HMAC-SHA256 QR signing & verification, wrong school code rejection, tampered payload rejection (`studentId`, `name`, `endTime`, `nonce`, `salt`, `signature`), secret hashing & verification, unique salt/nonce generation | Passed |
-| `QrPayloadTest` | JSON serialization/deserialization round-trip, malformed JSON rejection, invalid time range (`endTime <= startTime`) rejection | Passed |
-| `SessionPolicyTest` | Rate limiter (lockout after 5 wrong attempts for 1 minute, doubling `1m → 2m → 4m`), clock-tamper detection (wall clock moved backwards switches to monotonic `elapsedRealtime` and keeps session active), countdown expiration at `endTime`, `formatDuration` | Passed |
+All automated tests, lint checks, and release APK verification were executed after the rename to **Snapshot** against **API 34 (`PicnicMode_API_34` x86_64 emulator running Android 14)** and **Gradle 9.6.0 / AGP 9.5.3 / Kotlin 2.4.20**.
 
 ---
 
-## 2. Instrumented & UI Tests (`./gradlew connectedDebugAndroidTest`)
+## 1. Secret & Git History Audit
 
-**Device:** `PicnicMode_API_34(AVD) - Android 14`  
-**Result:** **PASSED** (5 / 5 tests passed)
-
-| Test | What Was Tested | Result |
-| :--- | :--- | :--- |
-| `onboardingAndRoleSelectionFlow` | First-run Role Selection → Student → Permissions Onboarding → Student Activation screen | Passed |
-| `teacherGeneratesSignedQrPasses` | Teacher PIN setup (`1234`), school code entry, and signed QR pass generation (`STU-001` card rendered) | Passed |
-| `studentActivationHomeButtonsWrongCodeAndUnlock` | Full QR encode → `Bitmap` → `QrDecoder.decodeBitmap` pipeline, Picnic Home showing only the 3 app buttons (Camera, Gallery, Music) + countdown + Exit, wrong unlock code rejection, correct code unlock → `SessionReportScreen` | Passed |
-| `autoUnlockAtEndTime` | Short 2.5s session auto-unlocks at `endTime` and transitions to `SessionReportScreen` | Passed |
-| `rejectsTamperedExpiredAndReplayedQr` | Tampered QR rejected, expired QR rejected, valid QR succeeds once and replayed `nonce` is rejected | Passed |
-
----
-
-## 3. Code Quality & Static Analysis
-
-| Check | Command | Result |
-| :--- | :--- | :--- |
-| **ktlint** | `./gradlew ktlintCheck` | **PASSED** (0 violations) |
-| **Android Lint (Debug)** | `./gradlew lintDebug` | **PASSED** (0 errors) |
-| **Android Lint (Release Vital)** | `./gradlew lintVitalRelease` | **PASSED** (0 errors) |
+**Commands:**
+```powershell
+git ls-files | Select-String -Pattern "jks|keystore|properties|apk"
+git log --all --stat --oneline
+git log -p -S "PicnicMode2026" --oneline
+git log -p -S "storePassword" --oneline
+```
+**Observed Output:**
+- `git ls-files`: only `gradle.properties` and `gradle/wrapper/gradle-wrapper.properties` matched `properties`; zero `.jks`, `.keystore`, `release-keystore.properties`, `local.properties`, or `.apk` files are tracked.
+- `git log -p -S "PicnicMode2026"` returned empty; `git log -p -S "storePassword"` showed only `app/build.gradle.kts` reading `keystoreProperties.getProperty("storePassword")` from the gitignored `release-keystore.properties`.
+- `.gitignore` excludes `*.jks`, `*.keystore`, `release-keystore.properties`, `local.properties`, and `app-release.apk`.
 
 ---
 
-## 4. Release APK Build & Emulator Verification
+## 2. Unit Tests, ktlint, Android Lint & Release APK Build
 
-- **Keystore:** Generated outside the repository (`~/.android/picnic-release.jks`), configured via gitignored `release-keystore.properties`.
-- **Build:** `./gradlew assembleRelease` succeeded with R8 minification (`isMinifyEnabled = true`) and resource shrinking (`isShrinkResources = true`).
-- **Signature Verification:** `apksigner verify --verbose --print-certs app-release.apk` → **Verifies (APK Signature Scheme v2: true)**.
-- **Emulator Install & Launch:** `adb install -r app-release.apk` → `Success`; `MainActivity` launched cleanly.
-- **Default Home Launcher (Layer 2):** `adb shell cmd role add-role-holder android.app.role.HOME com.picnicmode.app` → `resolve-activity` confirmed `com.picnicmode.app/.ui.MainActivity` (`isDefault=true`), and `input keyevent 3` (HOME) resumed `MainActivity`.
-- **Device Owner Provisioning (Layer 1):** `adb shell dpm set-device-owner com.picnicmode.app/.lock.PicnicDeviceAdminReceiver` → `Success`. *(Note: `dpm remove-active-admin` throws `SecurityException: Attempt to remove non-test admin` on non-`testOnly` release builds, which is standard Android 14 behavior.)*
+**Command:**
+```powershell
+.\gradlew.bat ktlintCheck testDebugUnitTest lintDebug assembleRelease --no-daemon
+& "$env:LOCALAPPDATA\Android\Sdk\build-tools\34.0.0\apksigner.bat" verify --verbose --print-certs "app-release.apk"
+```
+**Observed Output:**
+- `BUILD SUCCESSFUL in 1m 30s` (93 actionable tasks: 52 executed, 41 up-to-date).
+- `ktlintCheck`: **PASSED** (0 violations).
+- `testDebugUnitTest`: **PASSED** (`PicnicCryptoTest`, `QrPayloadTest`, `SessionPolicyTest`).
+- `lintDebug` & `lintVitalRelease`: **PASSED** (0 errors).
+- `apksigner verify`:
+  - `Verifies`
+  - `Verified using v2 scheme (APK Signature Scheme v2): true`
+  - `Signer #1 certificate SHA-256 digest: 31bc5c0872d1d5ae931c2100a593416e7dcb5d6653b345c32826a51daa09d97e`
+
+---
+
+## 3. Instrumented & UI Tests (`connectedDebugAndroidTest`)
+
+**Command:**
+```powershell
+.\gradlew.bat connectedDebugAndroidTest --no-daemon
+```
+**Observed Output (`app/build/outputs/androidTest-results/connected/debug/TEST-emulator-5554-app-.xml`):**
+- `BUILD SUCCESSFUL in 46s`
+- `<testsuites tests="5" failures="0" errors="0" skipped="0">` on `emulator-5554` (`PicnicMode_API_34(AVD) - 14`):
+  - `rejectsTamperedExpiredAndReplayedQr`: passed (`7.521s`)
+  - `teacherGeneratesSignedQrPasses`: passed (`5.690s`)
+  - `studentActivationHomeButtonsWrongCodeAndUnlock`: passed (`6.395s`)
+  - `autoUnlockAtEndTime`: passed (`3.767s`)
+  - `onboardingAndRoleSelectionFlow`: passed (`1.723s`)
+
+---
+
+## 4. ADB Emulator Verification
+
+### 4a. Release APK Install, Default Home Launcher (Layer 2) & Accessibility Registration
+**Commands:**
+```powershell
+adb install -r "app-release.apk"
+adb shell cmd role add-role-holder android.app.role.HOME com.picnicmode.app
+adb shell cmd package resolve-activity --brief -c android.intent.category.HOME -a android.intent.action.MAIN
+adb shell settings put secure enabled_accessibility_services com.picnicmode.app/com.picnicmode.app.lock.PicnicAccessibilityService
+adb shell settings put secure accessibility_enabled 1
+adb shell input keyevent 3
+adb shell dumpsys activity activities | Select-String "topResumedActivity" | Select-Object -First 2
+```
+**Observed Output:**
+- `Performing Streamed Install` → `Success`
+- `resolve-activity`: `priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true` → `com.picnicmode.app/.ui.MainActivity`
+- `input keyevent 3` (HOME): `topResumedActivity=ActivityRecord{7fad8b6 u0 com.picnicmode.app/.ui.MainActivity t17}`
+
+### 4b. Layer 1 (Device Owner Lock Task) — **UNVERIFIED**
+**Commands:**
+```powershell
+adb shell dpm set-device-owner com.picnicmode.app/.lock.PicnicDeviceAdminReceiver
+adb shell dpm remove-active-admin com.picnicmode.app/.lock.PicnicDeviceAdminReceiver
+```
+**Observed Output:**
+- `dpm set-device-owner` → `Success: Device owner set to package com.picnicmode.app/.lock.PicnicDeviceAdminReceiver` (exit code 0).
+- `dpm remove-active-admin` → **Exit code 1**: `java.lang.SecurityException: Attempt to remove non-test admin ComponentInfo{com.picnicmode.app/com.picnicmode.app.lock.PicnicDeviceAdminReceiver} 0`.
+- Full Lock Task (`startLockTask()` with Device Owner active, status bar/keyguard disable) was **not** exercised end-to-end; therefore **Layer 1 is marked UNVERIFIED**.
+
+### 4c. Watchdog Bounce & Reboot Resume — **Not Tested via ADB**
+- **Watchdog bounce (`am start -n com.android.settings/.Settings` during an active session):** **not tested** via raw ADB on `app-release.apk` (requires scanning a live QR to activate a session first).
+- **Reboot resume (`adb reboot` during an active session):** **not tested** via raw ADB on `app-release.apk` (requires an active session prior to reboot).
 
 ---
 
 ## 5. What Could NOT Be Tested Without a Physical Device
 
-- **Live CameraX QR Scanning:** The emulator has no physical rear camera pointed at a printed QR sheet; the `QrGenerator` → `Bitmap` → `QrDecoder` (ZXing) pipeline was verified instead, and `CameraX` `PreviewView` + `ImageAnalysis` was compiled and linted.
+- **Live CameraX QR Scanning:** The emulator has no physical rear camera pointed at a printed QR sheet; the `QrGenerator` → `Bitmap` → `QrDecoder` (ZXing) pipeline was verified instead.
 - **OEM Battery Killers & Lock Screen:** Samsung One UI, Xiaomi MIUI/HyperOS, Oppo ColorOS, and Vivo Funtouch background restrictions cannot be reproduced on AOSP/Google APIs emulators.
 - **Physical Emergency Dialer & Hardware Power/Volume/Safe-Mode Keys:** Carrier emergency calling and OEM-specific hardware key combinations require a real SIM/device.
-- **Installed Third-Party Music Apps:** Spotify, Apple Music, YouTube Music, and Amazon Music are not preinstalled on the API 34 emulator; `PackageResolver` was verified with Android's package visibility `<queries>`.
+- **Installed Third-Party Music Apps:** Spotify, Apple Music, YouTube Music, and Amazon Music are not preinstalled on the API 34 emulator.
 
 ---
 
@@ -67,7 +106,7 @@ All automated tests, lint checks, and release APK verification were executed aga
 - [ ] Complete onboarding: Camera, Notifications, Accessibility Service, Usage Access, Default Home, Battery Optimization.
 - [ ] Generate a QR on the Teacher phone and scan it live with the Student phone's CameraX scanner.
 - [ ] Tap **Camera** (take 2 photos), **Gallery**, and **Music** (verify your chosen music app opens).
-- [ ] Try pressing **Home**, **Recents**, or opening **Settings** and confirm Picnic Mode bounces you back.
-- [ ] Reboot the phone mid-session and confirm Picnic Mode restarts automatically.
+- [ ] Try pressing **Home**, **Recents**, or opening **Settings** and confirm Snapshot bounces you back.
+- [ ] Reboot the phone mid-session and confirm Snapshot restarts automatically.
 - [ ] Enter the wrong school code 5 times and confirm the 1-minute lockout activates.
 - [ ] Unlock with the real school code and verify the Session Report shows duration, bounces, and `photosTakenCount >= 2`.

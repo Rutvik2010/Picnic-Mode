@@ -103,7 +103,7 @@ class QrGenerator(
             textAlign = Paint.Align.CENTER
         }
 
-        canvas.drawText("Picnic Mode Pass", width / 2f, 48f, titlePaint)
+        canvas.drawText("Snapshot Pass", width / 2f, 48f, titlePaint)
         canvas.drawText("${item.payload.name} (${item.payload.studentId})", width / 2f, 84f, subPaint)
 
         val qrScaled = Bitmap.createScaledBitmap(item.bitmap, 500, 500, false)
@@ -155,7 +155,7 @@ class QrGenerator(
 
             pair.forEachIndexed { slotIndex, item ->
                 val topOffset = if (slotIndex == 0) 40f else 430f
-                canvas.drawText("Picnic Mode Student Pass", pageWidth / 2f, topOffset + 20f, titlePaint)
+                canvas.drawText("Snapshot Student Pass", pageWidth / 2f, topOffset + 20f, titlePaint)
                 canvas.drawText(
                     "${item.payload.name}  •  ${item.payload.studentId}",
                     pageWidth / 2f,
