@@ -66,6 +66,7 @@ class PicnicCryptoTest {
         assertFalse(crypto.verifyActivationSignature(data.copy(endTime = data.endTime + 60_000L), sig, pub))
         assertFalse(crypto.verifyActivationSignature(data.copy(nonce = crypto.generateNonce()), sig, pub))
         assertFalse(crypto.verifyActivationSignature(data.copy(unlockHash = "tampered"), sig, pub))
+        assertFalse(crypto.verifyActivationSignature(data.copy(iterations = 1000), sig, pub))
     }
 
     @Test

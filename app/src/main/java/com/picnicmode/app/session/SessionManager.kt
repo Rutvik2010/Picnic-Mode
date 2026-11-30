@@ -132,7 +132,7 @@ class SessionManager(
                 PicnicCrypto.SecretHash(
                     hashBase64 = payload.unlockHash,
                     saltBase64 = payload.unlockSalt,
-                    iterations = PicnicCrypto.MIN_ITERATIONS,
+                    iterations = payload.iterations,
                 ),
             )
         } else {

@@ -65,7 +65,7 @@ A normal Android app **cannot hard-lock a phone** against a determined user. Sna
 3. Choose an unlock mode:
    - **Mode A (Unlock Code):** Enter a school unlock code (minimum 8 characters; common codes like `1234`, `password`, `picnic`, `school` are rejected), use the live **strength meter**, or tap **Generate 4-Word Passphrase**. The QR stores **only `unlockHash` (PBKDF2-HMAC-SHA256, 600,000 iterations) + random `unlockSalt`**—the plain code never appears in the QR, logs, or storage.
    - **Mode B (Challenge-Response Only):** No unlock code or hash is stored on the student phone (`unlockHash = null`).
-4. Choose the **Session Duration** (end time), enter student names (or a count), and tap **Generate Signed QRs**. Each QR `{studentId, name, startTime, endTime, nonce, unlockHash, unlockSalt, signature}` is signed with the teacher's Android Keystore ECDSA private key.
+4. Choose the **Session Duration** (end time), enter student names (or a count), and tap **Generate Signed QRs**. Each QR `{studentId, name, startTime, endTime, nonce, unlockSalt, unlockHash, iterations, signature}` is signed with the teacher's Android Keystore ECDSA private key.
 5. Export individual **PNG** passes or a multi-page printable **PDF**.
 
 ### Student Flow

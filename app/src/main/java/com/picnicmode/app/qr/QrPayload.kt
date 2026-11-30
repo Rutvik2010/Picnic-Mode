@@ -14,6 +14,7 @@ data class QrPayload(
     val nonce: String,
     val unlockHash: String? = null,
     val unlockSalt: String? = null,
+    val iterations: Int = PicnicCrypto.DEFAULT_ITERATIONS,
     val signature: String,
 ) {
     fun toSignData(): PicnicCrypto.ActivationSignData = PicnicCrypto.ActivationSignData(
@@ -24,6 +25,7 @@ data class QrPayload(
         nonce = nonce,
         unlockHash = unlockHash,
         unlockSalt = unlockSalt,
+        iterations = iterations,
     )
 
     fun toJson(): String = json.encodeToString(this)
@@ -44,6 +46,7 @@ data class QrPayload(
                     parsed.nonce.isBlank() ||
                     parsed.signature.isBlank() ||
                     parsed.endTime <= parsed.startTime ||
+                    parsed.iterations < PicnicCrypto.MIN_ITERATIONS ||
                     !hashPairValid
                 ) {
                     null

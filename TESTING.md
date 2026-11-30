@@ -28,7 +28,7 @@ git log -p -S "storePassword" --oneline
 & "$env:LOCALAPPDATA\Android\Sdk\build-tools\34.0.0\apksigner.bat" verify --verbose --print-certs "app-release.apk"
 ```
 **Observed Output:**
-- `BUILD SUCCESSFUL in 1m 44s` (93 actionable tasks: 30 executed, 63 up-to-date).
+- `BUILD SUCCESSFUL in 2m 12s` (93 actionable tasks: 28 executed, 65 up-to-date).
 - `ktlintCheck`: **PASSED** (0 violations).
 - `testDebugUnitTest`: **PASSED** (`PicnicCryptoTest`, `QrPayloadTest`, `SessionPolicyTest`, `ActivationIntentHookTest` — covers ECDSA sign/verify, forged/tampered QR, 600k PBKDF2, weak/common code rejection, 4-word passphrase, plain code never in QR JSON, challenge-response sign/verify, and debug-only intent hook).
 - `lintDebug` & `lintVitalRelease`: **PASSED** (0 errors).
@@ -46,15 +46,15 @@ git log -p -S "storePassword" --oneline
 .\gradlew.bat connectedDebugAndroidTest --no-daemon
 ```
 **Observed Output (`app/build/outputs/androidTest-results/connected/debug/TEST-emulator-5554-app-.xml`):**
-- `BUILD SUCCESSFUL in 1m 9s`
+- `BUILD SUCCESSFUL in 1m 13s`
 - `<testsuites tests="7" failures="0" errors="0" skipped="0">` on `emulator-5554` (`PicnicMode_API_34(AVD) - 14`):
-  - `challengeResponseHappyPathAndReplayRejection`: passed (`2.913s`)
-  - `rejectsForgedTamperedExpiredAndReplayedQr`: passed (`1.577s`)
-  - `studentActivationHomeButtonsWrongCodeAndUnlock`: passed (`15.330s`)
-  - `releaseModeIgnoresDebugActivationIntentExtras`: passed (`1.211s`)
-  - `autoUnlockAtEndTime`: passed (`4.002s`)
-  - `teacherRejectsWeakCodeAndGeneratesSignedQrWithPassphrase`: passed (`9.708s`)
-  - `onboardingAndRoleSelectionFlow`: passed (`1.686s`)
+  - `challengeResponseHappyPathAndReplayRejection`: passed (`2.214s`)
+  - `rejectsForgedTamperedExpiredAndReplayedQr`: passed (`1.416s`)
+  - `studentActivationHomeButtonsWrongCodeAndUnlock`: passed (`14.664s`)
+  - `releaseModeIgnoresDebugActivationIntentExtras`: passed (`1.219s`)
+  - `autoUnlockAtEndTime`: passed (`3.962s`)
+  - `teacherRejectsWeakCodeAndGeneratesSignedQrWithPassphrase`: passed (`10.892s`)
+  - `onboardingAndRoleSelectionFlow`: passed (`1.586s`)
 
 ### Release Build Debug-Hook Rejection Verification (API 34 Emulator)
 ```powershell
@@ -174,7 +174,7 @@ adb shell cat /sdcard/ui.xml | Select-String -Pattern "Snapshot|0[0-9]:[0-9]{2}"
     isForeground=true foregroundId=1001 types=40000000
       topResumedActivity=ActivityRecord{b0c046b u0 com.picnicmode.app/.ui.MainActivity t64}
 Snapshot
-03:54
+04:19
 ```
 Session, foreground service, accessibility watchdog, and accurate remaining countdown (`03:54`) all resumed automatically after reboot.
 

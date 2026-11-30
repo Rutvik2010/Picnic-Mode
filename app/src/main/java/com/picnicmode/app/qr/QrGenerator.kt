@@ -45,6 +45,7 @@ class QrGenerator(
             val name = rawName.trim().ifEmpty { "Student ${index + 1}" }
             val studentId = "STU-${(index + 1).toString().padStart(3, '0')}"
             val nonce = crypto.generateNonce()
+            val iterCount = secretHash?.iterations ?: PicnicCrypto.DEFAULT_ITERATIONS
             val signData = PicnicCrypto.ActivationSignData(
                 studentId = studentId,
                 name = name,
@@ -53,6 +54,7 @@ class QrGenerator(
                 nonce = nonce,
                 unlockHash = secretHash?.hashBase64,
                 unlockSalt = secretHash?.saltBase64,
+                iterations = iterCount,
             )
             val signature = crypto.signActivation(signData, signer)
             QrPayload(
@@ -63,6 +65,7 @@ class QrGenerator(
                 nonce = nonce,
                 unlockHash = secretHash?.hashBase64,
                 unlockSalt = secretHash?.saltBase64,
+                iterations = iterCount,
                 signature = signature,
             )
         }

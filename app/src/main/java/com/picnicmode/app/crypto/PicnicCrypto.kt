@@ -45,6 +45,7 @@ class PicnicCrypto(
         val nonce: String,
         val unlockHash: String?,
         val unlockSalt: String?,
+        val iterations: Int = DEFAULT_ITERATIONS,
     )
 
     data class UnlockCodeValidation(
@@ -291,6 +292,7 @@ class PicnicCrypto(
             esc(input.nonce),
             esc(input.unlockHash.orEmpty()),
             esc(input.unlockSalt.orEmpty()),
+            input.iterations.toString(),
         ).joinToString("|")
         return canonical.toByteArray(Charsets.UTF_8)
     }
