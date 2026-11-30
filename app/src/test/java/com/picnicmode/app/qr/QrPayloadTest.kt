@@ -1,24 +1,48 @@
 package com.picnicmode.app.qr
 
+import com.picnicmode.app.crypto.PicnicCrypto
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class QrPayloadTest {
     @Test
-    fun `valid payload round trips through JSON`() {
+    fun `valid payload round trips through JSON and never contains plain unlock code`() {
+        val crypto = PicnicCrypto()
+        val plainUnlockCode = "amber-falcon-river-stone"
+        val hash = crypto.hashSecret(plainUnlockCode)
         val payload = QrPayload(
             studentId = "STU-001",
             name = "Alice",
             startTime = 1000L,
             endTime = 5000L,
             nonce = "abc123",
-            salt = "c2FsdA==",
+            unlockHash = hash.hashBase64,
+            unlockSalt = hash.saltBase64,
+            signature = "c2ln",
+        )
+        val json = payload.toJson()
+        assertFalse("Plain unlock code must never appear in QR JSON", json.contains(plainUnlockCode))
+        val decoded = QrPayload.fromJson(json)
+        assertNotNull(decoded)
+        assertEquals(payload, decoded)
+    }
+
+    @Test
+    fun `mode B payload with null unlockHash round trips`() {
+        val payload = QrPayload(
+            studentId = "STU-002",
+            name = "Bob",
+            startTime = 1000L,
+            endTime = 5000L,
+            nonce = "xyz789",
+            unlockHash = null,
+            unlockSalt = null,
             signature = "c2ln",
         )
         val decoded = QrPayload.fromJson(payload.toJson())
-        assertNotNull(decoded)
         assertEquals(payload, decoded)
     }
 
@@ -31,7 +55,8 @@ class QrPayloadTest {
             startTime = 5000L,
             endTime = 1000L,
             nonce = "abc",
-            salt = "c2FsdA==",
+            unlockHash = null,
+            unlockSalt = null,
             signature = "c2ln",
         )
         assertNull(QrPayload.fromJson(badTime.toJson()))

@@ -54,26 +54,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleActivationIntent(intent: Intent?) {
-        val (rawJson, schoolCode) = extractDebugActivationExtras(intent, BuildConfig.DEBUG) ?: return
-        viewModel.activateFromQr(rawJson, schoolCode, this)
-    }
-
-    companion object {
-        const val EXTRA_QR_BASE64 = "extra_qr_base64"
-        const val EXTRA_SCHOOL_CODE = "extra_school_code"
-
-        fun extractDebugActivationExtras(
-            intent: Intent?,
-            isDebug: Boolean = BuildConfig.DEBUG,
-        ): Pair<String, String>? {
-            if (!isDebug || intent == null) return null
-            val qrBase64 = intent.getStringExtra(EXTRA_QR_BASE64) ?: return null
-            val schoolCode = intent.getStringExtra(EXTRA_SCHOOL_CODE) ?: return null
-            val rawJson = runCatching {
-                String(Base64.decode(qrBase64, Base64.DEFAULT), Charsets.UTF_8)
-            }.getOrNull() ?: return null
-            return rawJson to schoolCode
+        val extras = extractDebugActivationExtras(intent, BuildConfig.DEBUG) ?: return
+        extras.pinnedPublicKey?.let { key ->
+            val app = application as PicnicModeApplication
+            // Debug-only convenience for automated emulator testing
+            kotlinx.coroutines.runBlocking {
+                app.container.sessionManager.pinTeacherPublicKey(key)
+            }
         }
+        viewModel.activateFromQr(extras.rawQrJson, this)
     }
 
     override fun onResume() {
@@ -87,6 +76,29 @@ class MainActivity : ComponentActivity() {
             )
         }
     }
+
+    data class DebugActivationExtras(
+        val rawQrJson: String,
+        val pinnedPublicKey: String?,
+    )
+
+    companion object {
+        const val EXTRA_QR_BASE64 = "extra_qr_base64"
+        const val EXTRA_PUB_KEY_BASE64 = "extra_pub_key_base64"
+
+        fun extractDebugActivationExtras(
+            intent: Intent?,
+            isDebug: Boolean = BuildConfig.DEBUG,
+        ): DebugActivationExtras? {
+            if (!isDebug || intent == null) return null
+            val qrBase64 = intent.getStringExtra(EXTRA_QR_BASE64) ?: return null
+            val rawJson = runCatching {
+                String(Base64.decode(qrBase64, Base64.DEFAULT), Charsets.UTF_8)
+            }.getOrNull() ?: return null
+            val pubKey = intent.getStringExtra(EXTRA_PUB_KEY_BASE64)
+            return DebugActivationExtras(rawQrJson = rawJson, pinnedPublicKey = pubKey)
+        }
+    }
 }
 
 @Composable
@@ -96,7 +108,10 @@ fun PicnicModeApp(viewModel: PicnicViewModel) {
     val hasTeacherPin by viewModel.hasTeacherPin.collectAsStateWithLifecycle()
     val teacherUnlocked by viewModel.teacherUnlocked.collectAsStateWithLifecycle()
     val teacherError by viewModel.teacherError.collectAsStateWithLifecycle()
+    val teacherPublicKeyQr by viewModel.teacherPublicKeyQr.collectAsStateWithLifecycle()
     val generatedQrs by viewModel.generatedQrs.collectAsStateWithLifecycle()
+    val signedChallengeResponseQr by viewModel.signedChallengeResponseQr.collectAsStateWithLifecycle()
+    val pinnedTeacherPublicKey by viewModel.pinnedTeacherPublicKey.collectAsStateWithLifecycle()
     val activeSession by viewModel.activeSession.collectAsStateWithLifecycle()
     val remainingMs by viewModel.remainingMs.collectAsStateWithLifecycle()
     val lockStatus by viewModel.lockStatus.collectAsStateWithLifecycle()
@@ -104,6 +119,7 @@ fun PicnicModeApp(viewModel: PicnicViewModel) {
     val selectedMusicPackage by viewModel.selectedMusicPackage.collectAsStateWithLifecycle()
     val studentError by viewModel.studentError.collectAsStateWithLifecycle()
     val unlockError by viewModel.unlockError.collectAsStateWithLifecycle()
+    val studentChallengeQr by viewModel.studentChallengeQr.collectAsStateWithLifecycle()
     val lastUnlockedReport by viewModel.lastUnlockedReport.collectAsStateWithLifecycle()
     val reports by viewModel.reports.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
@@ -123,6 +139,7 @@ fun PicnicModeApp(viewModel: PicnicViewModel) {
                     remainingMs = remainingMs,
                     lockStatus = lockStatus,
                     unlockError = unlockError,
+                    challengeQrBitmap = studentChallengeQr,
                     isBusy = isBusy,
                     onLaunchCamera = { viewModel.launchCamera(context) },
                     onLaunchGallery = { viewModel.launchGallery(context) },
@@ -130,6 +147,10 @@ fun PicnicModeApp(viewModel: PicnicViewModel) {
                     onRequestPinning = { activity?.let { runCatching { it.startLockTask() } } },
                     onAttemptUnlock = { code, act ->
                         viewModel.attemptUnlock(code, act) { }
+                    },
+                    onStartChallengeUnlock = { viewModel.startChallengeUnlock() },
+                    onVerifyChallengeResponse = { raw, act ->
+                        viewModel.verifyChallengeResponse(raw, act) { }
                     },
                     onClearUnlockError = { viewModel.clearUnlockError() },
                     modifier = contentModifier,
@@ -158,13 +179,20 @@ fun PicnicModeApp(viewModel: PicnicViewModel) {
                     hasPin = hasTeacherPin,
                     isUnlocked = teacherUnlocked,
                     errorMessage = teacherError,
+                    teacherPublicKeyQr = teacherPublicKeyQr,
                     generatedQrs = generatedQrs,
+                    signedChallengeResponseQr = signedChallengeResponseQr,
                     isBusy = isBusy,
                     onSetupPin = { viewModel.setupTeacherPin(it) },
                     onVerifyPin = { viewModel.verifyTeacherPin(it) },
-                    onGenerateQrs = { code, endMs, names, count ->
-                        viewModel.generateQrs(code, endMs, names, count)
+                    onValidateUnlockCode = { viewModel.validateUnlockCode(it) },
+                    onEvaluateStrength = { viewModel.evaluateUnlockStrength(it) },
+                    onGeneratePassphrase = { viewModel.generatePassphrase() },
+                    onGenerateQrs = { code, challengeOnly, endMs, names, count ->
+                        viewModel.generateQrs(code, challengeOnly, endMs, names, count)
                     },
+                    onSignStudentChallenge = { viewModel.signStudentChallenge(it) },
+                    onClearSignedChallenge = { viewModel.clearSignedChallengeResponse() },
                     onExportPng = { viewModel.exportSinglePngUri(it) },
                     onExportPdf = { viewModel.exportAllPdfUri() },
                     onSwitchRole = { viewModel.resetRoleIfInactive() },
@@ -185,14 +213,16 @@ fun PicnicModeApp(viewModel: PicnicViewModel) {
             else -> {
                 StudentActivationScreen(
                     lockStatus = lockStatus,
+                    pinnedTeacherPublicKey = pinnedTeacherPublicKey,
                     installedMusicApps = installedMusicApps,
                     selectedMusicPackage = selectedMusicPackage,
                     errorMessage = studentError,
                     isBusy = isBusy,
                     hasPastReports = reports.isNotEmpty(),
                     onSelectMusicPackage = { viewModel.selectMusicPackage(it) },
-                    onQrScanned = { raw, code, activity ->
-                        viewModel.activateFromQr(raw, code, activity)
+                    onTeacherKeyScanned = { viewModel.pinTeacherPublicKeyFromQr(it) },
+                    onQrScanned = { raw, act ->
+                        viewModel.activateFromQr(raw, act)
                     },
                     onOpenPermissions = { showOnboardingManually = true },
                     onOpenReports = { showReportsManually = true },

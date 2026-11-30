@@ -11,6 +11,7 @@ import com.picnicmode.app.session.SessionManager
 
 class PicnicAppContainer(context: Context) {
     val crypto = PicnicCrypto()
+    val teacherSigner: PicnicCrypto.TeacherSigner = PicnicCrypto.AndroidKeyStoreTeacherSigner()
     val prefs = PicnicPreferences(context)
     val database = PicnicDatabase.create(context)
     val dao = database.picnicDao()

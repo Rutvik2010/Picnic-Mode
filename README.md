@@ -61,22 +61,24 @@ A normal Android app **cannot hard-lock a phone** against a determined user. Sna
 
 ### Teacher Flow
 1. Select **I am a Teacher** and set a **Teacher PIN** (stored as a PBKDF2-HMAC-SHA256 hash).
-2. Enter the **School Unlock Code** (e.g., `PICNIC-2026`), choose the **Session Duration** (end time), and enter student names (or a student count).
-3. Tap **Generate Signed QRs**. Each QR contains JSON:
-   `{studentId, name, startTime, endTime, nonce, salt, signature}`
-   where `signature` is **HMAC-SHA256** over the payload fields using a key derived from the school code via **PBKDF2WithHmacSHA256 (100,000 iterations)** and a random 16-byte salt.
-4. Export individual **PNG** passes or a multi-page printable **PDF**.
+2. Share the **Teacher Public Key QR** (ECDSA P-256 key generated in **Android Keystore**) once so student devices can pin it.
+3. Choose an unlock mode:
+   - **Mode A (Unlock Code):** Enter a school unlock code (minimum 8 characters; common codes like `1234`, `password`, `picnic`, `school` are rejected), use the live **strength meter**, or tap **Generate 4-Word Passphrase**. The QR stores **only `unlockHash` (PBKDF2-HMAC-SHA256, 600,000 iterations) + random `unlockSalt`**—the plain code never appears in the QR, logs, or storage.
+   - **Mode B (Challenge-Response Only):** No unlock code or hash is stored on the student phone (`unlockHash = null`).
+4. Choose the **Session Duration** (end time), enter student names (or a count), and tap **Generate Signed QRs**. Each QR `{studentId, name, startTime, endTime, nonce, unlockHash, unlockSalt, signature}` is signed with the teacher's Android Keystore ECDSA private key.
+5. Export individual **PNG** passes or a multi-page printable **PDF**.
 
 ### Student Flow
 1. Select **I am a Student** and complete permissions onboarding.
-2. Enter the **School Code** once (stored **only as a PBKDF2 hash + salt**, never plaintext).
+2. **Pin the Teacher Public Key** once by scanning the Teacher Public Key QR (no typed activation code).
 3. Pick one **Music app** from the installed apps detected on the phone.
-4. Scan the teacher's QR pass with the in-app **CameraX + ZXing** scanner (or import a QR image).
-5. The app rejects invalid, tampered, expired, or already-used (replayed `nonce`) QRs.
+4. Scan the teacher's signed QR pass with the in-app **CameraX + ZXing** scanner (or import a QR image).
+5. The app verifies the ECDSA signature against the pinned public key and rejects forged, tampered, expired, or already-used (replayed `nonce`) QRs.
 6. On success, Snapshot starts: foreground service, restriction layers, and countdown timer.
 7. **Unlocking:**
    - **Auto-unlock:** Unlocks automatically when `endTime` is reached.
-   - **Manual unlock:** Tap **Exit Snapshot** and enter the school code. After **5 wrong attempts**, unlock is locked out for **1 minute**, doubling on each subsequent lockout (`1m → 2m → 4m → 8m...`).
+   - **Mode A (Unlock Code):** Tap **Exit Snapshot** and enter the unlock code (verified against the 600k-iteration PBKDF2 `unlockHash`). After **5 wrong attempts**, unlock is locked out for **1 minute**, doubling on each subsequent lockout (`1m → 2m → 4m → 8m...`).
+   - **Mode B (Challenge-Response):** Student phone shows a Challenge QR (16 random bytes + `sessionId`); Teacher app scans and signs it with the Keystore private key and shows a Response QR; Student phone verifies the signature and consumes the challenge (replays rejected).
    - **Clock-tamper protection:** Tracks `SystemClock.elapsedRealtime()` alongside wall clock; if the clock is moved backwards, the session stays active using monotonic elapsed time and logs a tamper event.
 8. **Session Report:** On unlock, a Room-persisted report shows session duration, watchdog bounces, photos taken during the session (`MediaStore`), and clock-tamper events.
 

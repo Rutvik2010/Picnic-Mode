@@ -12,16 +12,18 @@ data class QrPayload(
     val startTime: Long,
     val endTime: Long,
     val nonce: String,
-    val salt: String,
+    val unlockHash: String? = null,
+    val unlockSalt: String? = null,
     val signature: String,
 ) {
-    fun toSignInput(): PicnicCrypto.QrSignInput = PicnicCrypto.QrSignInput(
+    fun toSignData(): PicnicCrypto.ActivationSignData = PicnicCrypto.ActivationSignData(
         studentId = studentId,
         name = name,
         startTime = startTime,
         endTime = endTime,
         nonce = nonce,
-        salt = salt,
+        unlockHash = unlockHash,
+        unlockSalt = unlockSalt,
     )
 
     fun toJson(): String = json.encodeToString(this)
@@ -35,16 +37,115 @@ data class QrPayload(
         fun fromJson(raw: String): QrPayload? {
             return try {
                 val parsed = json.decodeFromString<QrPayload>(raw.trim())
+                val hashPairValid = (parsed.unlockHash == null && parsed.unlockSalt == null) ||
+                    (!parsed.unlockHash.isNullOrBlank() && !parsed.unlockSalt.isNullOrBlank())
                 if (parsed.studentId.isBlank() ||
                     parsed.name.isBlank() ||
                     parsed.nonce.isBlank() ||
-                    parsed.salt.isBlank() ||
                     parsed.signature.isBlank() ||
-                    parsed.endTime <= parsed.startTime
+                    parsed.endTime <= parsed.startTime ||
+                    !hashPairValid
                 ) {
                     null
                 } else {
                     parsed
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+}
+
+@Serializable
+data class TeacherPublicKeyQr(
+    val type: String = TYPE,
+    val publicKeyBase64: String,
+) {
+    fun toJson(): String = json.encodeToString(this)
+
+    companion object {
+        const val TYPE = "SNAPSHOT_TEACHER_KEY"
+        private val json = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
+
+        fun fromJson(raw: String): TeacherPublicKeyQr? {
+            return try {
+                val parsed = json.decodeFromString<TeacherPublicKeyQr>(raw.trim())
+                if (parsed.type == TYPE && parsed.publicKeyBase64.isNotBlank()) parsed else null
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+}
+
+@Serializable
+data class ChallengeQr(
+    val type: String = TYPE,
+    val sessionId: String,
+    val challenge: String,
+    val createdAt: Long,
+) {
+    fun toJson(): String = json.encodeToString(this)
+
+    companion object {
+        const val TYPE = "SNAPSHOT_CHALLENGE"
+        private val json = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
+
+        fun fromJson(raw: String): ChallengeQr? {
+            return try {
+                val parsed = json.decodeFromString<ChallengeQr>(raw.trim())
+                if (parsed.type == TYPE &&
+                    parsed.sessionId.isNotBlank() &&
+                    parsed.challenge.isNotBlank() &&
+                    parsed.createdAt > 0L
+                ) {
+                    parsed
+                } else {
+                    null
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+}
+
+@Serializable
+data class ChallengeResponseQr(
+    val type: String = TYPE,
+    val sessionId: String,
+    val challenge: String,
+    val createdAt: Long,
+    val signature: String,
+) {
+    fun toJson(): String = json.encodeToString(this)
+
+    companion object {
+        const val TYPE = "SNAPSHOT_CHALLENGE_RESPONSE"
+        private val json = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
+
+        fun fromJson(raw: String): ChallengeResponseQr? {
+            return try {
+                val parsed = json.decodeFromString<ChallengeResponseQr>(raw.trim())
+                if (parsed.type == TYPE &&
+                    parsed.sessionId.isNotBlank() &&
+                    parsed.challenge.isNotBlank() &&
+                    parsed.signature.isNotBlank() &&
+                    parsed.createdAt > 0L
+                ) {
+                    parsed
+                } else {
+                    null
                 }
             } catch (_: Exception) {
                 null

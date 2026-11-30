@@ -28,34 +28,62 @@ class QrGenerator(
 ) {
     fun generateSignedPayloads(
         studentNames: List<String>,
-        schoolCode: String,
+        unlockCode: String?,
         startTimeMs: Long,
         endTimeMs: Long,
+        signer: PicnicCrypto.TeacherSigner,
     ): List<QrPayload> {
+        val secretHash = unlockCode?.let { code ->
+            val validation = crypto.validateUnlockCode(code)
+            require(validation.isValid) {
+                validation.errorMessage ?: "Invalid unlock code"
+            }
+            crypto.hashSecret(code.trim())
+        }
+
         return studentNames.mapIndexed { index, rawName ->
             val name = rawName.trim().ifEmpty { "Student ${index + 1}" }
             val studentId = "STU-${(index + 1).toString().padStart(3, '0')}"
-            val salt = crypto.generateSalt()
             val nonce = crypto.generateNonce()
-            val input = PicnicCrypto.QrSignInput(
+            val signData = PicnicCrypto.ActivationSignData(
                 studentId = studentId,
                 name = name,
                 startTime = startTimeMs,
                 endTime = endTimeMs,
                 nonce = nonce,
-                salt = salt,
+                unlockHash = secretHash?.hashBase64,
+                unlockSalt = secretHash?.saltBase64,
             )
-            val signature = crypto.signQrPayload(input, schoolCode)
+            val signature = crypto.signActivation(signData, signer)
             QrPayload(
                 studentId = studentId,
                 name = name,
                 startTime = startTimeMs,
                 endTime = endTimeMs,
                 nonce = nonce,
-                salt = salt,
+                unlockHash = secretHash?.hashBase64,
+                unlockSalt = secretHash?.saltBase64,
                 signature = signature,
             )
         }
+    }
+
+    fun signChallenge(
+        challenge: ChallengeQr,
+        signer: PicnicCrypto.TeacherSigner,
+    ): ChallengeResponseQr {
+        val sig = crypto.signChallenge(
+            sessionId = challenge.sessionId,
+            challengeBase64 = challenge.challenge,
+            createdAtMs = challenge.createdAt,
+            signer = signer,
+        )
+        return ChallengeResponseQr(
+            sessionId = challenge.sessionId,
+            challenge = challenge.challenge,
+            createdAt = challenge.createdAt,
+            signature = sig,
+        )
     }
 
     fun renderQrBitmap(
@@ -83,7 +111,7 @@ class QrGenerator(
     ): File {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         val safeName = item.payload.studentId.replace(Regex("[^A-Za-z0-9_-]"), "_")
-        val file = File(dir, "picnic_qr_$safeName.png")
+        val file = File(dir, "snapshot_qr_$safeName.png")
 
         val width = 600
         val height = 700
@@ -128,7 +156,7 @@ class QrGenerator(
         items: List<GeneratedStudentQr>,
     ): File {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val file = File(dir, "picnic_mode_passes_${System.currentTimeMillis()}.pdf")
+        val file = File(dir, "snapshot_passes_${System.currentTimeMillis()}.pdf")
 
         val pdf = PdfDocument()
         val pageWidth = 595 // A4 at 72 dpi

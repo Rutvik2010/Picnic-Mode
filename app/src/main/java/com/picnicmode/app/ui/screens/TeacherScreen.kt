@@ -1,8 +1,13 @@
 package com.picnicmode.app.ui.screens
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,7 +23,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -41,7 +48,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.picnicmode.app.crypto.PicnicCrypto
 import com.picnicmode.app.qr.GeneratedStudentQr
+import com.picnicmode.app.ui.components.QrCameraScanner
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -52,11 +62,24 @@ fun TeacherScreen(
     hasPin: Boolean,
     isUnlocked: Boolean,
     errorMessage: String?,
+    teacherPublicKeyQr: Bitmap?,
     generatedQrs: List<GeneratedStudentQr>,
+    signedChallengeResponseQr: Bitmap?,
     isBusy: Boolean,
     onSetupPin: (String) -> Unit,
     onVerifyPin: (String) -> Unit,
-    onGenerateQrs: (schoolCode: String, endTimeMs: Long, namesRaw: String, countRaw: String) -> Unit,
+    onValidateUnlockCode: (String) -> PicnicCrypto.UnlockCodeValidation,
+    onEvaluateStrength: (String) -> PicnicCrypto.StrengthLevel,
+    onGeneratePassphrase: () -> String,
+    onGenerateQrs: (
+        unlockCode: String,
+        useChallengeResponseOnly: Boolean,
+        endTimeMs: Long,
+        namesRaw: String,
+        countRaw: String,
+    ) -> Unit,
+    onSignStudentChallenge: (String) -> Unit,
+    onClearSignedChallenge: () -> Unit,
     onExportPng: suspend (GeneratedStudentQr) -> Uri,
     onExportPdf: suspend () -> Uri?,
     onSwitchRole: () -> Unit,
@@ -125,10 +148,27 @@ fun TeacherScreen(
         return
     }
 
-    var schoolCode by rememberSaveable { mutableStateOf("PICNIC-2026") }
+    var unlockCode by rememberSaveable { mutableStateOf("") }
+    var useChallengeResponseOnly by rememberSaveable { mutableStateOf(false) }
     var durationHours by rememberSaveable { mutableIntStateOf(4) }
     var studentNames by rememberSaveable { mutableStateOf("Alice\nBob") }
     var studentCount by rememberSaveable { mutableStateOf("5") }
+    var showPublicKeyQr by rememberSaveable { mutableStateOf(false) }
+    var scanningChallenge by rememberSaveable { mutableStateOf(false) }
+
+    var hasCameraPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    val cameraPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasCameraPermission = granted
+        if (granted) scanningChallenge = true
+    }
+
     val dateFmt = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
 
     Column(
@@ -153,15 +193,97 @@ fun TeacherScreen(
             }
         }
 
-        OutlinedTextField(
-            value = schoolCode,
-            onValueChange = { schoolCode = it },
-            label = { Text("School Unlock Code") },
-            singleLine = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("teacher_school_code_input"),
-        )
+        if (teacherPublicKeyQr != null) {
+            OutlinedButton(
+                onClick = { showPublicKeyQr = !showPublicKeyQr },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(if (showPublicKeyQr) "Hide Teacher Public Key QR" else "Show Teacher Public Key QR (For Student Pinning)")
+            }
+            if (showPublicKeyQr) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = "Students scan this once to pin your key",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Image(
+                            bitmap = teacherPublicKeyQr.asImageBitmap(),
+                            contentDescription = "Teacher Public Key QR",
+                            modifier = Modifier.size(200.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Checkbox(
+                checked = useChallengeResponseOnly,
+                onCheckedChange = { useChallengeResponseOnly = it },
+            )
+            Text(
+                text = "Mode B: Challenge-Response unlock only (no unlock hash in QR)",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+
+        if (!useChallengeResponseOnly) {
+            val validation = onValidateUnlockCode(unlockCode)
+            val strength = onEvaluateStrength(unlockCode)
+
+            OutlinedTextField(
+                value = unlockCode,
+                onValueChange = { unlockCode = it },
+                label = { Text("School Unlock Code (min 8 chars)") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("teacher_unlock_code_input"),
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Strength: ${strength.label}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.testTag("unlock_strength_label"),
+                )
+                TextButton(
+                    onClick = { unlockCode = onGeneratePassphrase() },
+                    modifier = Modifier.testTag("generate_passphrase_btn"),
+                ) {
+                    Text("Generate 4-Word Passphrase")
+                }
+            }
+
+            LinearProgressIndicator(
+                progress = { strength.score },
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            if (unlockCode.isNotEmpty() && !validation.isValid && validation.errorMessage != null) {
+                Text(
+                    text = validation.errorMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("teacher_code_validation_error"),
+                )
+            }
+        }
 
         Text(text = "Session Duration", style = MaterialTheme.typography.labelLarge)
         Row(
@@ -204,7 +326,7 @@ fun TeacherScreen(
         Button(
             onClick = {
                 val endTimeMs = System.currentTimeMillis() + durationHours * 3_600_000L
-                onGenerateQrs(schoolCode, endTimeMs, studentNames, studentCount)
+                onGenerateQrs(unlockCode, useChallengeResponseOnly, endTimeMs, studentNames, studentCount)
             },
             enabled = !isBusy,
             modifier = Modifier
@@ -213,6 +335,55 @@ fun TeacherScreen(
                 .testTag("generate_qrs_btn"),
         ) {
             Text(if (isBusy) "Generating..." else "Generate Signed QRs")
+        }
+
+        OutlinedButton(
+            onClick = {
+                onClearSignedChallenge()
+                if (hasCameraPermission) {
+                    scanningChallenge = !scanningChallenge
+                } else {
+                    cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(if (scanningChallenge) "Close Challenge Scanner" else "Scan Student Challenge QR (Mode B Unlock)")
+        }
+
+        if (scanningChallenge && hasCameraPermission) {
+            QrCameraScanner(
+                onCodeDetected = { raw ->
+                    scanningChallenge = false
+                    onSignStudentChallenge(raw)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(220.dp),
+            )
+        }
+
+        if (signedChallengeResponseQr != null) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = "Signed Response QR (Student scans this to unlock)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Image(
+                        bitmap = signedChallengeResponseQr.asImageBitmap(),
+                        contentDescription = "Signed Response QR",
+                        modifier = Modifier.size(220.dp),
+                    )
+                }
+            }
         }
 
         if (generatedQrs.isNotEmpty()) {
@@ -226,7 +397,7 @@ fun TeacherScreen(
                                 putExtra(Intent.EXTRA_STREAM, uri)
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
-                            context.startActivity(Intent.createChooser(share, "Export Picnic QRs PDF"))
+                            context.startActivity(Intent.createChooser(share, "Export Snapshot QRs PDF"))
                         } else {
                             Toast.makeText(context, "Nothing to export", Toast.LENGTH_SHORT).show()
                         }

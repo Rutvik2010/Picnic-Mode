@@ -16,7 +16,10 @@ import com.picnicmode.app.data.UsedNonceEntity
 import com.picnicmode.app.lock.LockController
 import com.picnicmode.app.lock.PackageResolver
 import com.picnicmode.app.lock.PicnicForegroundService
+import com.picnicmode.app.qr.ChallengeQr
+import com.picnicmode.app.qr.ChallengeResponseQr
 import com.picnicmode.app.qr.QrPayload
+import com.picnicmode.app.qr.TeacherPublicKeyQr
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,6 +27,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.UUID
 
 sealed interface ActivationResult {
     data class Success(val session: ActiveSessionState) : ActivationResult
@@ -38,6 +42,11 @@ sealed interface UnlockResult {
     ) : UnlockResult
     data class LockedOut(val remainingLockoutMs: Long) : UnlockResult
     data class Error(val message: String) : UnlockResult
+}
+
+sealed interface PinKeyResult {
+    data class Success(val publicKeyBase64: String) : PinKeyResult
+    data class Error(val message: String) : PinKeyResult
 }
 
 class SessionManager(
@@ -58,32 +67,48 @@ class SessionManager(
     }
 
     val activeSession: Flow<ActiveSessionState> = prefs.activeSession
+    val pinnedTeacherPublicKey: Flow<String?> = prefs.pinnedTeacherPublicKey
     val reports: Flow<List<SessionReportEntity>> = dao.observeReports()
     val latestReport: Flow<SessionReportEntity?> = dao.observeLatestReport()
 
+    suspend fun pinTeacherPublicKeyFromQr(rawJson: String): PinKeyResult {
+        val parsed = TeacherPublicKeyQr.fromJson(rawJson)
+            ?: return PinKeyResult.Error("Invalid Teacher Public Key QR.")
+        return pinTeacherPublicKey(parsed.publicKeyBase64)
+    }
+
+    suspend fun pinTeacherPublicKey(publicKeyBase64: String): PinKeyResult {
+        if (prefs.activeSession.first().isActive) {
+            return PinKeyResult.Error("Cannot change pinned public key during an active session.")
+        }
+        val trimmed = publicKeyBase64.trim()
+        if (trimmed.isBlank()) {
+            return PinKeyResult.Error("Public key is empty.")
+        }
+        prefs.setPinnedTeacherPublicKey(trimmed)
+        return PinKeyResult.Success(trimmed)
+    }
+
     suspend fun verifyAndActivateQr(
         rawQrJson: String,
-        schoolCode: String,
         selectedMusicPackage: String?,
         activity: Activity? = null,
         nowWallMs: Long = System.currentTimeMillis(),
         nowElapsedMs: Long = SystemClock.elapsedRealtime(),
     ): ActivationResult = sessionMutex.withLock {
-        val trimmedCode = schoolCode.trim()
-        if (trimmedCode.isEmpty()) {
-            return ActivationResult.Error("Please enter the school unlock code.")
-        }
+        val pinnedPubKey = prefs.getPinnedTeacherPublicKey()
+            ?: return ActivationResult.Error("No pinned Teacher Public Key. Scan the Teacher Public Key QR first.")
 
         val payload = QrPayload.fromJson(rawQrJson)
             ?: return ActivationResult.Error("Invalid QR code format.")
 
-        val validSignature = crypto.verifyQrSignature(
-            input = payload.toSignInput(),
+        val validSignature = crypto.verifyActivationSignature(
+            input = payload.toSignData(),
             signatureBase64 = payload.signature,
-            schoolCode = trimmedCode,
+            publicKeyBase64 = pinnedPubKey,
         )
         if (!validSignature) {
-            return ActivationResult.Error("Invalid school code or tampered QR code.")
+            return ActivationResult.Error("Forged or tampered QR code (signature mismatch).")
         }
 
         if (payload.endTime <= nowWallMs) {
@@ -102,13 +127,26 @@ class SessionManager(
             ),
         )
 
-        val codeHash = crypto.hashSecret(trimmedCode)
-        prefs.setSchoolCodeHash(codeHash)
+        if (payload.unlockHash != null && payload.unlockSalt != null) {
+            prefs.setSchoolCodeHash(
+                PicnicCrypto.SecretHash(
+                    hashBase64 = payload.unlockHash,
+                    saltBase64 = payload.unlockSalt,
+                    iterations = PicnicCrypto.MIN_ITERATIONS,
+                ),
+            )
+        } else {
+            // Mode B (challenge-response only): store no unlock code hash
+            prefs.setSchoolCodeHash(null)
+        }
+
         if (!selectedMusicPackage.isNullOrBlank()) {
             prefs.setSelectedMusicPackage(selectedMusicPackage)
         }
 
+        val sessionId = UUID.randomUUID().toString()
         prefs.startSession(
+            sessionId = sessionId,
             studentId = payload.studentId,
             studentName = payload.name,
             startWallMs = nowWallMs,
@@ -123,7 +161,7 @@ class SessionManager(
     }
 
     suspend fun attemptUnlock(
-        enteredSchoolCode: String,
+        enteredUnlockCode: String,
         activity: Activity? = null,
         nowWallMs: Long = System.currentTimeMillis(),
         nowElapsedMs: Long = SystemClock.elapsedRealtime(),
@@ -139,9 +177,9 @@ class SessionManager(
         }
 
         val storedHash = prefs.getSchoolCodeHash()
-            ?: return UnlockResult.Error("Stored school code hash missing.")
+            ?: return UnlockResult.Error("This session uses Teacher Challenge-Response unlock.")
 
-        val valid = crypto.verifySecret(enteredSchoolCode.trim(), storedHash)
+        val valid = crypto.verifySecret(enteredUnlockCode.trim(), storedHash)
         if (!valid) {
             val attemptResult = SessionPolicy.evaluateWrongUnlockAttempt(
                 currentFailedAttempts = state.failedUnlockAttempts,
@@ -165,7 +203,82 @@ class SessionManager(
 
         val report = finishSessionLocked(
             state = state,
-            unlockReason = "School code entered",
+            unlockReason = "Unlock code entered",
+            activity = activity,
+            nowWallMs = nowWallMs,
+            nowElapsedMs = nowElapsedMs,
+        )
+        UnlockResult.Success(report)
+    }
+
+    suspend fun createUnlockChallenge(
+        nowWallMs: Long = System.currentTimeMillis(),
+    ): ChallengeQr? = sessionMutex.withLock {
+        val state = prefs.activeSession.first()
+        if (!state.isActive || state.sessionId.isBlank()) return null
+        val challenge = crypto.generateRandomBytesBase64(16)
+        prefs.setPendingChallenge(challenge, nowWallMs)
+        ChallengeQr(
+            sessionId = state.sessionId,
+            challenge = challenge,
+            createdAt = nowWallMs,
+        )
+    }
+
+    suspend fun verifyChallengeResponseAndUnlock(
+        rawResponseJson: String,
+        activity: Activity? = null,
+        nowWallMs: Long = System.currentTimeMillis(),
+        nowElapsedMs: Long = SystemClock.elapsedRealtime(),
+    ): UnlockResult = sessionMutex.withLock {
+        val state = prefs.activeSession.first()
+        if (!state.isActive) {
+            return UnlockResult.Error("No active Snapshot session.")
+        }
+        val pinnedPubKey = prefs.getPinnedTeacherPublicKey()
+            ?: return UnlockResult.Error("Pinned Teacher Public Key missing.")
+
+        val response = ChallengeResponseQr.fromJson(rawResponseJson)
+            ?: return UnlockResult.Error("Invalid challenge response QR.")
+
+        val pending = prefs.getPendingChallenge()
+            ?: return UnlockResult.Error("No active challenge. Generate a new challenge QR.")
+
+        val challengeNonceKey = "chal:${response.challenge}"
+        if (dao.isNonceUsed(challengeNonceKey)) {
+            return UnlockResult.Error("This challenge response was already used (replay rejected).")
+        }
+
+        if (response.sessionId != state.sessionId ||
+            response.challenge != pending.first ||
+            response.createdAt != pending.second
+        ) {
+            return UnlockResult.Error("Challenge mismatch or expired challenge.")
+        }
+
+        val sigOk = crypto.verifyChallengeSignature(
+            sessionId = response.sessionId,
+            challengeBase64 = response.challenge,
+            createdAtMs = response.createdAt,
+            signatureBase64 = response.signature,
+            publicKeyBase64 = pinnedPubKey,
+        )
+        if (!sigOk) {
+            return UnlockResult.Error("Invalid Teacher signature on challenge response.")
+        }
+
+        dao.insertNonce(
+            UsedNonceEntity(
+                nonce = challengeNonceKey,
+                studentId = state.studentId,
+                usedAtWallMs = nowWallMs,
+            ),
+        )
+        prefs.clearPendingChallenge()
+
+        val report = finishSessionLocked(
+            state = state,
+            unlockReason = "Teacher challenge-response",
             activity = activity,
             nowWallMs = nowWallMs,
             nowElapsedMs = nowElapsedMs,

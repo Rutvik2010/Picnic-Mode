@@ -24,8 +24,10 @@ enum class UserRole {
 
 data class ActiveSessionState(
     val isActive: Boolean = false,
+    val sessionId: String = "",
     val studentId: String = "",
     val studentName: String = "",
+    val hasUnlockHash: Boolean = false,
     val startWallMs: Long = 0L,
     val endWallMs: Long = 0L,
     val startElapsedMs: Long = 0L,
@@ -44,6 +46,7 @@ class PicnicPreferences(private val context: Context) {
         val USER_ROLE = stringPreferencesKey("user_role")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         val SELECTED_MUSIC_PKG = stringPreferencesKey("selected_music_pkg")
+        val PINNED_TEACHER_PUB_KEY = stringPreferencesKey("pinned_teacher_pub_key")
 
         val TEACHER_PIN_HASH = stringPreferencesKey("teacher_pin_hash")
         val TEACHER_PIN_SALT = stringPreferencesKey("teacher_pin_salt")
@@ -54,6 +57,7 @@ class PicnicPreferences(private val context: Context) {
         val SCHOOL_CODE_ITER = intPreferencesKey("school_code_iter")
 
         val SESSION_ACTIVE = booleanPreferencesKey("session_active")
+        val SESSION_ID = stringPreferencesKey("session_id")
         val SESSION_STUDENT_ID = stringPreferencesKey("session_student_id")
         val SESSION_STUDENT_NAME = stringPreferencesKey("session_student_name")
         val SESSION_START_WALL = longPreferencesKey("session_start_wall")
@@ -67,6 +71,9 @@ class PicnicPreferences(private val context: Context) {
         val FAILED_UNLOCK_ATTEMPTS = intPreferencesKey("failed_unlock_attempts")
         val LOCKOUT_UNTIL_ELAPSED = longPreferencesKey("lockout_until_elapsed")
         val LOCKOUT_LEVEL = intPreferencesKey("lockout_level")
+
+        val PENDING_CHALLENGE = stringPreferencesKey("pending_challenge")
+        val PENDING_CHALLENGE_AT = longPreferencesKey("pending_challenge_at")
     }
 
     val userRole: Flow<UserRole> = context.dataStore.data.map { prefs ->
@@ -82,6 +89,10 @@ class PicnicPreferences(private val context: Context) {
         prefs[Keys.SELECTED_MUSIC_PKG]
     }
 
+    val pinnedTeacherPublicKey: Flow<String?> = context.dataStore.data.map { prefs ->
+        prefs[Keys.PINNED_TEACHER_PUB_KEY]
+    }
+
     val hasTeacherPin: Flow<Boolean> = context.dataStore.data.map { prefs ->
         !prefs[Keys.TEACHER_PIN_HASH].isNullOrEmpty()
     }
@@ -89,8 +100,10 @@ class PicnicPreferences(private val context: Context) {
     val activeSession: Flow<ActiveSessionState> = context.dataStore.data.map { prefs ->
         ActiveSessionState(
             isActive = prefs[Keys.SESSION_ACTIVE] ?: false,
+            sessionId = prefs[Keys.SESSION_ID] ?: "",
             studentId = prefs[Keys.SESSION_STUDENT_ID] ?: "",
             studentName = prefs[Keys.SESSION_STUDENT_NAME] ?: "",
+            hasUnlockHash = !prefs[Keys.SCHOOL_CODE_HASH].isNullOrEmpty(),
             startWallMs = prefs[Keys.SESSION_START_WALL] ?: 0L,
             endWallMs = prefs[Keys.SESSION_END_WALL] ?: 0L,
             startElapsedMs = prefs[Keys.SESSION_START_ELAPSED] ?: 0L,
@@ -117,6 +130,20 @@ class PicnicPreferences(private val context: Context) {
         context.dataStore.edit { it[Keys.SELECTED_MUSIC_PKG] = packageName }
     }
 
+    suspend fun setPinnedTeacherPublicKey(publicKeyBase64: String?) {
+        context.dataStore.edit {
+            if (publicKeyBase64.isNullOrBlank()) {
+                it.remove(Keys.PINNED_TEACHER_PUB_KEY)
+            } else {
+                it[Keys.PINNED_TEACHER_PUB_KEY] = publicKeyBase64
+            }
+        }
+    }
+
+    suspend fun getPinnedTeacherPublicKey(): String? {
+        return context.dataStore.data.first()[Keys.PINNED_TEACHER_PUB_KEY]
+    }
+
     suspend fun setTeacherPinHash(hash: PicnicCrypto.SecretHash) {
         context.dataStore.edit {
             it[Keys.TEACHER_PIN_HASH] = hash.hashBase64
@@ -133,11 +160,17 @@ class PicnicPreferences(private val context: Context) {
         return PicnicCrypto.SecretHash(hash, salt, iter)
     }
 
-    suspend fun setSchoolCodeHash(hash: PicnicCrypto.SecretHash) {
+    suspend fun setSchoolCodeHash(hash: PicnicCrypto.SecretHash?) {
         context.dataStore.edit {
-            it[Keys.SCHOOL_CODE_HASH] = hash.hashBase64
-            it[Keys.SCHOOL_CODE_SALT] = hash.saltBase64
-            it[Keys.SCHOOL_CODE_ITER] = hash.iterations
+            if (hash == null) {
+                it.remove(Keys.SCHOOL_CODE_HASH)
+                it.remove(Keys.SCHOOL_CODE_SALT)
+                it.remove(Keys.SCHOOL_CODE_ITER)
+            } else {
+                it[Keys.SCHOOL_CODE_HASH] = hash.hashBase64
+                it[Keys.SCHOOL_CODE_SALT] = hash.saltBase64
+                it[Keys.SCHOOL_CODE_ITER] = hash.iterations
+            }
         }
     }
 
@@ -150,6 +183,7 @@ class PicnicPreferences(private val context: Context) {
     }
 
     suspend fun startSession(
+        sessionId: String,
         studentId: String,
         studentName: String,
         startWallMs: Long,
@@ -158,6 +192,7 @@ class PicnicPreferences(private val context: Context) {
     ) {
         context.dataStore.edit {
             it[Keys.SESSION_ACTIVE] = true
+            it[Keys.SESSION_ID] = sessionId
             it[Keys.SESSION_STUDENT_ID] = studentId
             it[Keys.SESSION_STUDENT_NAME] = studentName
             it[Keys.SESSION_START_WALL] = startWallMs
@@ -171,6 +206,29 @@ class PicnicPreferences(private val context: Context) {
             it[Keys.FAILED_UNLOCK_ATTEMPTS] = 0
             it[Keys.LOCKOUT_UNTIL_ELAPSED] = 0L
             it[Keys.LOCKOUT_LEVEL] = 0
+            it.remove(Keys.PENDING_CHALLENGE)
+            it.remove(Keys.PENDING_CHALLENGE_AT)
+        }
+    }
+
+    suspend fun setPendingChallenge(challenge: String, createdAtMs: Long) {
+        context.dataStore.edit {
+            it[Keys.PENDING_CHALLENGE] = challenge
+            it[Keys.PENDING_CHALLENGE_AT] = createdAtMs
+        }
+    }
+
+    suspend fun getPendingChallenge(): Pair<String, Long>? {
+        val prefs = context.dataStore.data.first()
+        val ch = prefs[Keys.PENDING_CHALLENGE] ?: return null
+        val at = prefs[Keys.PENDING_CHALLENGE_AT] ?: return null
+        return ch to at
+    }
+
+    suspend fun clearPendingChallenge() {
+        context.dataStore.edit {
+            it.remove(Keys.PENDING_CHALLENGE)
+            it.remove(Keys.PENDING_CHALLENGE_AT)
         }
     }
 
@@ -209,6 +267,12 @@ class PicnicPreferences(private val context: Context) {
     suspend fun clearSession() {
         context.dataStore.edit {
             it[Keys.SESSION_ACTIVE] = false
+            it.remove(Keys.SESSION_ID)
+            it.remove(Keys.SCHOOL_CODE_HASH)
+            it.remove(Keys.SCHOOL_CODE_SALT)
+            it.remove(Keys.SCHOOL_CODE_ITER)
+            it.remove(Keys.PENDING_CHALLENGE)
+            it.remove(Keys.PENDING_CHALLENGE_AT)
             it[Keys.FAILED_UNLOCK_ATTEMPTS] = 0
             it[Keys.LOCKOUT_UNTIL_ELAPSED] = 0L
             it[Keys.LOCKOUT_LEVEL] = 0
