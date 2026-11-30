@@ -1,0 +1,172 @@
+package com.picnicmode.app.ui
+
+import android.app.Activity
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Scaffold
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.picnicmode.app.PicnicModeApplication
+import com.picnicmode.app.data.UserRole
+import com.picnicmode.app.ui.screens.OnboardingScreen
+import com.picnicmode.app.ui.screens.PicnicHomeScreen
+import com.picnicmode.app.ui.screens.RoleSelectionScreen
+import com.picnicmode.app.ui.screens.SessionReportScreen
+import com.picnicmode.app.ui.screens.StudentActivationScreen
+import com.picnicmode.app.ui.screens.TeacherScreen
+import com.picnicmode.app.ui.theme.PicnicModeTheme
+
+class MainActivity : ComponentActivity() {
+    private val viewModel: PicnicViewModel by viewModels {
+        val app = application as PicnicModeApplication
+        PicnicViewModel.Factory(applicationContext, app.container)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            PicnicModeTheme {
+                PicnicModeApp(viewModel = viewModel)
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.refreshDeviceState()
+        val app = application as PicnicModeApplication
+        if (viewModel.activeSession.value.isActive) {
+            app.container.lockController.applyLockLayers(
+                activity = this,
+                selectedMusicPackage = viewModel.selectedMusicPackage.value,
+            )
+        }
+    }
+}
+
+@Composable
+fun PicnicModeApp(viewModel: PicnicViewModel) {
+    val userRole by viewModel.userRole.collectAsStateWithLifecycle()
+    val onboardingCompleted by viewModel.onboardingCompleted.collectAsStateWithLifecycle()
+    val hasTeacherPin by viewModel.hasTeacherPin.collectAsStateWithLifecycle()
+    val teacherUnlocked by viewModel.teacherUnlocked.collectAsStateWithLifecycle()
+    val teacherError by viewModel.teacherError.collectAsStateWithLifecycle()
+    val generatedQrs by viewModel.generatedQrs.collectAsStateWithLifecycle()
+    val activeSession by viewModel.activeSession.collectAsStateWithLifecycle()
+    val remainingMs by viewModel.remainingMs.collectAsStateWithLifecycle()
+    val lockStatus by viewModel.lockStatus.collectAsStateWithLifecycle()
+    val installedMusicApps by viewModel.installedMusicApps.collectAsStateWithLifecycle()
+    val selectedMusicPackage by viewModel.selectedMusicPackage.collectAsStateWithLifecycle()
+    val studentError by viewModel.studentError.collectAsStateWithLifecycle()
+    val unlockError by viewModel.unlockError.collectAsStateWithLifecycle()
+    val lastUnlockedReport by viewModel.lastUnlockedReport.collectAsStateWithLifecycle()
+    val reports by viewModel.reports.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+
+    val context = LocalContext.current
+    val activity = context as? Activity
+    var showOnboardingManually by rememberSaveable { mutableStateOf(false) }
+    var showReportsManually by rememberSaveable { mutableStateOf(false) }
+
+    Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
+        val contentModifier = Modifier.padding(innerPadding)
+
+        when {
+            activeSession.isActive -> {
+                PicnicHomeScreen(
+                    session = activeSession,
+                    remainingMs = remainingMs,
+                    lockStatus = lockStatus,
+                    unlockError = unlockError,
+                    isBusy = isBusy,
+                    onLaunchCamera = { viewModel.launchCamera(context) },
+                    onLaunchGallery = { viewModel.launchGallery(context) },
+                    onLaunchMusic = { viewModel.launchMusic(context) },
+                    onRequestPinning = { activity?.let { runCatching { it.startLockTask() } } },
+                    onAttemptUnlock = { code, act ->
+                        viewModel.attemptUnlock(code, act) { }
+                    },
+                    onClearUnlockError = { viewModel.clearUnlockError() },
+                    modifier = contentModifier,
+                )
+            }
+            lastUnlockedReport != null || showReportsManually -> {
+                SessionReportScreen(
+                    latestReport = lastUnlockedReport,
+                    allReports = reports,
+                    onDone = {
+                        viewModel.dismissReport()
+                        showReportsManually = false
+                    },
+                    modifier = contentModifier,
+                )
+            }
+            userRole == UserRole.UNSET -> {
+                RoleSelectionScreen(
+                    onSelectTeacher = { viewModel.selectRole(UserRole.TEACHER) },
+                    onSelectStudent = { viewModel.selectRole(UserRole.STUDENT) },
+                    modifier = contentModifier,
+                )
+            }
+            userRole == UserRole.TEACHER -> {
+                TeacherScreen(
+                    hasPin = hasTeacherPin,
+                    isUnlocked = teacherUnlocked,
+                    errorMessage = teacherError,
+                    generatedQrs = generatedQrs,
+                    isBusy = isBusy,
+                    onSetupPin = { viewModel.setupTeacherPin(it) },
+                    onVerifyPin = { viewModel.verifyTeacherPin(it) },
+                    onGenerateQrs = { code, endMs, names, count ->
+                        viewModel.generateQrs(code, endMs, names, count)
+                    },
+                    onExportPng = { viewModel.exportSinglePngUri(it) },
+                    onExportPdf = { viewModel.exportAllPdfUri() },
+                    onSwitchRole = { viewModel.resetRoleIfInactive() },
+                    modifier = contentModifier,
+                )
+            }
+            !onboardingCompleted || showOnboardingManually -> {
+                OnboardingScreen(
+                    lockStatus = lockStatus,
+                    onRefreshStatus = { viewModel.refreshDeviceState() },
+                    onContinue = {
+                        viewModel.completeOnboarding()
+                        showOnboardingManually = false
+                    },
+                    modifier = contentModifier,
+                )
+            }
+            else -> {
+                StudentActivationScreen(
+                    lockStatus = lockStatus,
+                    installedMusicApps = installedMusicApps,
+                    selectedMusicPackage = selectedMusicPackage,
+                    errorMessage = studentError,
+                    isBusy = isBusy,
+                    hasPastReports = reports.isNotEmpty(),
+                    onSelectMusicPackage = { viewModel.selectMusicPackage(it) },
+                    onQrScanned = { raw, code, activity ->
+                        viewModel.activateFromQr(raw, code, activity)
+                    },
+                    onOpenPermissions = { showOnboardingManually = true },
+                    onOpenReports = { showReportsManually = true },
+                    onSwitchRole = { viewModel.resetRoleIfInactive() },
+                    modifier = contentModifier,
+                )
+            }
+        }
+    }
+}
