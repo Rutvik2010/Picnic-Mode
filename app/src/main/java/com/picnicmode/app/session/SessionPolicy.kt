@@ -1,45 +1,67 @@
 package com.picnicmode.app.session
 
+import kotlin.math.abs
+
 object SessionPolicy {
     const val MAX_ATTEMPTS_BEFORE_LOCKOUT = 5
     const val BASE_LOCKOUT_MS = 60_000L // 1 minute
-    const val CLOCK_BACKWARDS_TOLERANCE_MS = 60_000L // 1 minute
+    const val CLOCK_TOLERANCE_MS = 60_000L // 1 minute
 
     data class ClockEvalResult(
         val remainingMs: Long,
         val isExpired: Boolean,
         val tamperDetectedThisTick: Boolean,
+        val newAccumulatedElapsedMs: Long,
+        val rebootDetected: Boolean,
     )
 
     data class UnlockAttemptResult(
         val failedAttempts: Int,
         val lockoutUntilElapsedMs: Long,
+        val lockoutRemainingMs: Long,
         val lockoutLevel: Int,
         val triggeredLockout: Boolean,
         val lockoutDurationMs: Long,
     )
 
+    data class LockoutSyncResult(
+        val lockoutUntilElapsedMs: Long,
+        val lockoutRemainingMs: Long,
+    )
+
     fun evaluateClockAndRemaining(
         startWallMs: Long,
         endWallMs: Long,
-        startElapsedMs: Long,
+        accumulatedElapsedMs: Long,
         lastKnownWallMs: Long,
         lastKnownElapsedMs: Long,
         alreadyTampered: Boolean,
         currentWallMs: Long,
         currentElapsedMs: Long,
     ): ClockEvalResult {
-        val elapsedSinceLast = (currentElapsedMs - lastKnownElapsedMs).coerceAtLeast(0L)
-        val expectedWallMs = lastKnownWallMs + elapsedSinceLast
-        val tamperDetectedThisTick = currentWallMs + CLOCK_BACKWARDS_TOLERANCE_MS < expectedWallMs
+        val rebootDetected = currentElapsedMs < lastKnownElapsedMs
+        val deltaElapsed = if (rebootDetected) {
+            currentElapsedMs.coerceAtLeast(0L)
+        } else {
+            (currentElapsedMs - lastKnownElapsedMs).coerceAtLeast(0L)
+        }
+        val newAccumulatedElapsedMs = accumulatedElapsedMs + deltaElapsed
+        val expectedWallMs = lastKnownWallMs + deltaElapsed
+
+        val tamperDetectedThisTick = if (rebootDetected) {
+            // Across a reboot wall clock can advance while powered off, but moving backwards is tampering.
+            currentWallMs + CLOCK_TOLERANCE_MS < lastKnownWallMs
+        } else {
+            // Detect both backward and forward wall-clock jumps.
+            abs(currentWallMs - expectedWallMs) > CLOCK_TOLERANCE_MS
+        }
 
         val effectiveTampered = alreadyTampered || tamperDetectedThisTick
         val totalDurationMs = (endWallMs - startWallMs).coerceAtLeast(0L)
-        val elapsedTotalMs = (currentElapsedMs - startElapsedMs).coerceAtLeast(0L)
-        val remainingByElapsed = (totalDurationMs - elapsedTotalMs).coerceAtLeast(0L)
+        val remainingByElapsed = (totalDurationMs - newAccumulatedElapsedMs).coerceAtLeast(0L)
         val remainingByWall = (endWallMs - currentWallMs).coerceAtLeast(0L)
 
-        // If clock was tampered with, trust monotonic elapsedRealtime rather than wall clock.
+        // If clock was tampered with (forward or backward), trust monotonic accumulated elapsed time.
         val remainingMs = if (effectiveTampered) {
             remainingByElapsed
         } else {
@@ -50,7 +72,34 @@ object SessionPolicy {
             remainingMs = remainingMs,
             isExpired = remainingMs <= 0L,
             tamperDetectedThisTick = tamperDetectedThisTick,
+            newAccumulatedElapsedMs = newAccumulatedElapsedMs,
+            rebootDetected = rebootDetected,
         )
+    }
+
+    fun syncLockoutAcrossReboot(
+        lockoutUntilElapsedMs: Long,
+        storedLockoutRemainingMs: Long,
+        lastKnownElapsedMs: Long,
+        currentElapsedMs: Long,
+    ): LockoutSyncResult {
+        val rebootDetected = currentElapsedMs < lastKnownElapsedMs
+        return if (rebootDetected) {
+            if (storedLockoutRemainingMs > 0L) {
+                LockoutSyncResult(
+                    lockoutUntilElapsedMs = currentElapsedMs + storedLockoutRemainingMs,
+                    lockoutRemainingMs = storedLockoutRemainingMs,
+                )
+            } else {
+                LockoutSyncResult(0L, 0L)
+            }
+        } else {
+            val remaining = (lockoutUntilElapsedMs - currentElapsedMs).coerceAtLeast(0L)
+            LockoutSyncResult(
+                lockoutUntilElapsedMs = if (remaining > 0L) lockoutUntilElapsedMs else 0L,
+                lockoutRemainingMs = remaining,
+            )
+        }
     }
 
     fun evaluateWrongUnlockAttempt(
@@ -65,6 +114,7 @@ object SessionPolicy {
             UnlockAttemptResult(
                 failedAttempts = 0,
                 lockoutUntilElapsedMs = currentElapsedMs + lockoutDurationMs,
+                lockoutRemainingMs = lockoutDurationMs,
                 lockoutLevel = currentLockoutLevel + 1,
                 triggeredLockout = true,
                 lockoutDurationMs = lockoutDurationMs,
@@ -73,6 +123,7 @@ object SessionPolicy {
             UnlockAttemptResult(
                 failedAttempts = nextAttempts,
                 lockoutUntilElapsedMs = 0L,
+                lockoutRemainingMs = 0L,
                 lockoutLevel = currentLockoutLevel,
                 triggeredLockout = false,
                 lockoutDurationMs = 0L,

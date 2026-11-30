@@ -18,7 +18,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.picnicmode.app.BuildConfig
 import com.picnicmode.app.PicnicModeApplication
 import com.picnicmode.app.ui.screens.OnboardingScreen
@@ -27,6 +30,7 @@ import com.picnicmode.app.ui.screens.SessionReportScreen
 import com.picnicmode.app.ui.screens.StudentActivationScreen
 import com.picnicmode.app.ui.screens.TeacherScreen
 import com.picnicmode.app.ui.theme.PicnicModeTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val viewModel: PicnicViewModel by viewModels {
@@ -38,6 +42,20 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         handleActivationIntent(intent)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                viewModel.refreshDeviceState()
+                val app = application as PicnicModeApplication
+                viewModel.activeSession.collect { session ->
+                    if (session.isActive) {
+                        app.container.sessionManager.startLockAndService(
+                            activity = this@MainActivity,
+                            selectedMusicPackage = viewModel.selectedMusicPackage.value,
+                        )
+                    }
+                }
+            }
+        }
         setContent {
             PicnicModeTheme {
                 PicnicModeApp(viewModel = viewModel)
@@ -60,18 +78,6 @@ class MainActivity : ComponentActivity() {
             }
         }
         viewModel.activateFromQr(extras.rawQrJson, this)
-    }
-
-    override fun onResume() {
-        super.onResume()
-        viewModel.refreshDeviceState()
-        val app = application as PicnicModeApplication
-        if (viewModel.activeSession.value.isActive) {
-            app.container.sessionManager.startLockAndService(
-                activity = this,
-                selectedMusicPackage = viewModel.selectedMusicPackage.value,
-            )
-        }
     }
 
     data class DebugActivationExtras(

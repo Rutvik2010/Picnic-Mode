@@ -121,7 +121,7 @@ class PicnicForegroundService : Service() {
         }
 
         val pkg = topPackage ?: return
-        if (pkg == packageName || pkg == "android") return
+        if (pkg == packageName) return
 
         val allowed = container.sessionManager.getAllowedPackages()
         if (pkg !in allowed) {

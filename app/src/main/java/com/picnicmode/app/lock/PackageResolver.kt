@@ -2,6 +2,7 @@ package com.picnicmode.app.lock
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -41,9 +42,9 @@ class PackageResolver(private val context: Context) {
             Intent(legacyMusicAction),
         )
         for (intent in musicIntents) {
-            for (resolveInfo in queryActivities(intent)) {
+            for (resolveInfo in queryDefaultActivities(intent)) {
                 val pkg = resolveInfo.activityInfo?.packageName ?: continue
-                if (pkg == context.packageName) continue
+                if (pkg == context.packageName || pkg == "android") continue
                 if (!result.containsKey(pkg)) {
                     val label = resolveInfo.loadLabel(pm).toString().ifBlank { pkg }
                     result[pkg] = MusicAppOption(pkg, label)
@@ -55,22 +56,46 @@ class PackageResolver(private val context: Context) {
     }
 
     fun resolveCameraPackages(): Set<String> {
-        val pkgs = mutableSetOf<String>()
         val captureIntent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
-        queryActivities(captureIntent).mapNotNullTo(pkgs) { it.activityInfo?.packageName }
-        resolveDefaultActivity(captureIntent)?.let { pkgs.add(it) }
-        return pkgs
+        return resolveSystemOrDefaultPackages(captureIntent)
     }
 
     fun resolveGalleryPackages(): Set<String> {
         val pkgs = mutableSetOf<String>()
         val viewIntent = Intent(Intent.ACTION_VIEW).setType("image/*")
         val pickIntent = Intent(Intent.ACTION_PICK).setType("image/*")
-        for (intent in listOf(viewIntent, pickIntent)) {
-            queryActivities(intent).mapNotNullTo(pkgs) { it.activityInfo?.packageName }
-            resolveDefaultActivity(intent)?.let { pkgs.add(it) }
+        pkgs.addAll(resolveSystemOrDefaultPackages(viewIntent))
+        pkgs.addAll(resolveSystemOrDefaultPackages(pickIntent))
+        return pkgs
+    }
+
+    private fun resolveSystemOrDefaultPackages(intent: Intent): Set<String> {
+        val pkgs = mutableSetOf<String>()
+        val browsers = resolveBrowserPackages()
+        val defaultPkg = resolveDefaultActivity(intent)
+        if (defaultPkg != null && defaultPkg != "android" && defaultPkg !in browsers && defaultPkg != SETTINGS_PACKAGE) {
+            pkgs.add(defaultPkg)
+        }
+        // Only fall back to system apps (never third-party browsers/file-managers) if no non-resolver default
+        if (pkgs.isEmpty()) {
+            for (info in queryDefaultActivities(intent)) {
+                val appInfo = info.activityInfo?.applicationInfo ?: continue
+                val pkg = info.activityInfo.packageName ?: continue
+                if (pkg == "android" || pkg == SETTINGS_PACKAGE || pkg in browsers) continue
+                val isSystemApp = (appInfo.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
+                if (isSystemApp) {
+                    pkgs.add(pkg)
+                }
+            }
         }
         return pkgs
+    }
+
+    private fun resolveBrowserPackages(): Set<String> {
+        val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com"))
+            .addCategory(Intent.CATEGORY_BROWSABLE)
+        return queryDefaultActivities(browserIntent)
+            .mapNotNullTo(mutableSetOf()) { it.activityInfo?.packageName }
     }
 
     fun resolveDialerAndEmergencyPackages(): Set<String> {
@@ -85,8 +110,7 @@ class PackageResolver(private val context: Context) {
         val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:"))
         val emergencyIntent = Intent("android.intent.action.CALL_EMERGENCY", Uri.parse("tel:911"))
         for (intent in listOf(dialIntent, emergencyIntent)) {
-            queryActivities(intent).mapNotNullTo(pkgs) { it.activityInfo?.packageName }
-            resolveDefaultActivity(intent)?.let { pkgs.add(it) }
+            resolveDefaultActivity(intent)?.takeIf { it != "android" }?.let { pkgs.add(it) }
         }
         return pkgs
     }
@@ -114,12 +138,13 @@ class PackageResolver(private val context: Context) {
     }
 
     fun buildLaunchCameraIntent(): Intent? {
+        val pkg = resolveCameraPackages().firstOrNull()
         val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+            if (pkg != null) setPackage(pkg)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         if (intent.resolveActivity(pm) != null) return intent
-        val pkg = resolveCameraPackages().firstOrNull() ?: return null
-        return pm.getLaunchIntentForPackage(pkg)?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+        return pkg?.let { pm.getLaunchIntentForPackage(it)?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) } }
     }
 
     fun buildLaunchGalleryIntent(): Intent? {
@@ -131,6 +156,7 @@ class PackageResolver(private val context: Context) {
         }
         return Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/*")
+            if (galleryPkg != null) setPackage(galleryPkg)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
     }
@@ -167,12 +193,12 @@ class PackageResolver(private val context: Context) {
         }
     }
 
-    private fun queryActivities(intent: Intent) =
+    private fun queryDefaultActivities(intent: Intent) =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong()))
+            pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
         } else {
             @Suppress("DEPRECATION")
-            pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+            pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
         }
 
     private fun resolveDefaultActivity(intent: Intent): String? {
@@ -183,5 +209,9 @@ class PackageResolver(private val context: Context) {
             pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
         }
         return info?.activityInfo?.packageName
+    }
+
+    companion object {
+        private const val SETTINGS_PACKAGE = "com.android.settings"
     }
 }

@@ -31,6 +31,7 @@ data class ActiveSessionState(
     val startWallMs: Long = 0L,
     val endWallMs: Long = 0L,
     val startElapsedMs: Long = 0L,
+    val accumulatedElapsedMs: Long = 0L,
     val lastKnownWallMs: Long = 0L,
     val lastKnownElapsedMs: Long = 0L,
     val watchdogBounceCount: Int = 0,
@@ -38,6 +39,7 @@ data class ActiveSessionState(
     val clockTamperDetected: Boolean = false,
     val failedUnlockAttempts: Int = 0,
     val lockoutUntilElapsedMs: Long = 0L,
+    val lockoutRemainingMs: Long = 0L,
     val lockoutLevel: Int = 0,
 )
 
@@ -63,6 +65,7 @@ class PicnicPreferences(private val context: Context) {
         val SESSION_START_WALL = longPreferencesKey("session_start_wall")
         val SESSION_END_WALL = longPreferencesKey("session_end_wall")
         val SESSION_START_ELAPSED = longPreferencesKey("session_start_elapsed")
+        val ACCUMULATED_ELAPSED = longPreferencesKey("accumulated_elapsed")
         val LAST_KNOWN_WALL = longPreferencesKey("last_known_wall")
         val LAST_KNOWN_ELAPSED = longPreferencesKey("last_known_elapsed")
         val WATCHDOG_BOUNCES = intPreferencesKey("watchdog_bounces")
@@ -70,6 +73,7 @@ class PicnicPreferences(private val context: Context) {
         val CLOCK_TAMPER_DETECTED = booleanPreferencesKey("clock_tamper_detected")
         val FAILED_UNLOCK_ATTEMPTS = intPreferencesKey("failed_unlock_attempts")
         val LOCKOUT_UNTIL_ELAPSED = longPreferencesKey("lockout_until_elapsed")
+        val LOCKOUT_REMAINING_MS = longPreferencesKey("lockout_remaining_ms")
         val LOCKOUT_LEVEL = intPreferencesKey("lockout_level")
 
         val PENDING_CHALLENGE = stringPreferencesKey("pending_challenge")
@@ -107,6 +111,7 @@ class PicnicPreferences(private val context: Context) {
             startWallMs = prefs[Keys.SESSION_START_WALL] ?: 0L,
             endWallMs = prefs[Keys.SESSION_END_WALL] ?: 0L,
             startElapsedMs = prefs[Keys.SESSION_START_ELAPSED] ?: 0L,
+            accumulatedElapsedMs = prefs[Keys.ACCUMULATED_ELAPSED] ?: 0L,
             lastKnownWallMs = prefs[Keys.LAST_KNOWN_WALL] ?: 0L,
             lastKnownElapsedMs = prefs[Keys.LAST_KNOWN_ELAPSED] ?: 0L,
             watchdogBounceCount = prefs[Keys.WATCHDOG_BOUNCES] ?: 0,
@@ -114,6 +119,7 @@ class PicnicPreferences(private val context: Context) {
             clockTamperDetected = prefs[Keys.CLOCK_TAMPER_DETECTED] ?: false,
             failedUnlockAttempts = prefs[Keys.FAILED_UNLOCK_ATTEMPTS] ?: 0,
             lockoutUntilElapsedMs = prefs[Keys.LOCKOUT_UNTIL_ELAPSED] ?: 0L,
+            lockoutRemainingMs = prefs[Keys.LOCKOUT_REMAINING_MS] ?: 0L,
             lockoutLevel = prefs[Keys.LOCKOUT_LEVEL] ?: 0,
         )
     }
@@ -198,6 +204,7 @@ class PicnicPreferences(private val context: Context) {
             it[Keys.SESSION_START_WALL] = startWallMs
             it[Keys.SESSION_END_WALL] = endWallMs
             it[Keys.SESSION_START_ELAPSED] = startElapsedMs
+            it[Keys.ACCUMULATED_ELAPSED] = 0L
             it[Keys.LAST_KNOWN_WALL] = startWallMs
             it[Keys.LAST_KNOWN_ELAPSED] = startElapsedMs
             it[Keys.WATCHDOG_BOUNCES] = 0
@@ -205,6 +212,7 @@ class PicnicPreferences(private val context: Context) {
             it[Keys.CLOCK_TAMPER_DETECTED] = false
             it[Keys.FAILED_UNLOCK_ATTEMPTS] = 0
             it[Keys.LOCKOUT_UNTIL_ELAPSED] = 0L
+            it[Keys.LOCKOUT_REMAINING_MS] = 0L
             it[Keys.LOCKOUT_LEVEL] = 0
             it.remove(Keys.PENDING_CHALLENGE)
             it.remove(Keys.PENDING_CHALLENGE_AT)
@@ -232,10 +240,19 @@ class PicnicPreferences(private val context: Context) {
         }
     }
 
-    suspend fun updateClockAnchor(wallMs: Long, elapsedMs: Long) {
+    suspend fun updateClockAnchor(
+        wallMs: Long,
+        elapsedMs: Long,
+        accumulatedElapsedMs: Long,
+        lockoutUntilElapsedMs: Long,
+        lockoutRemainingMs: Long,
+    ) {
         context.dataStore.edit {
             it[Keys.LAST_KNOWN_WALL] = wallMs
             it[Keys.LAST_KNOWN_ELAPSED] = elapsedMs
+            it[Keys.ACCUMULATED_ELAPSED] = accumulatedElapsedMs
+            it[Keys.LOCKOUT_UNTIL_ELAPSED] = lockoutUntilElapsedMs
+            it[Keys.LOCKOUT_REMAINING_MS] = lockoutRemainingMs
         }
     }
 
@@ -255,11 +272,13 @@ class PicnicPreferences(private val context: Context) {
     suspend fun updateUnlockAttempts(
         failedAttempts: Int,
         lockoutUntilElapsedMs: Long,
+        lockoutRemainingMs: Long,
         lockoutLevel: Int,
     ) {
         context.dataStore.edit {
             it[Keys.FAILED_UNLOCK_ATTEMPTS] = failedAttempts
             it[Keys.LOCKOUT_UNTIL_ELAPSED] = lockoutUntilElapsedMs
+            it[Keys.LOCKOUT_REMAINING_MS] = lockoutRemainingMs
             it[Keys.LOCKOUT_LEVEL] = lockoutLevel
         }
     }
@@ -275,6 +294,7 @@ class PicnicPreferences(private val context: Context) {
             it.remove(Keys.PENDING_CHALLENGE_AT)
             it[Keys.FAILED_UNLOCK_ATTEMPTS] = 0
             it[Keys.LOCKOUT_UNTIL_ELAPSED] = 0L
+            it[Keys.LOCKOUT_REMAINING_MS] = 0L
             it[Keys.LOCKOUT_LEVEL] = 0
         }
     }

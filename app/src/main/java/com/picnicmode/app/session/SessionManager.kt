@@ -182,8 +182,14 @@ class SessionManager(
             return UnlockResult.Error("No active Snapshot session.")
         }
 
-        if (SessionPolicy.isLockedOut(state.lockoutUntilElapsedMs, nowElapsedMs)) {
-            val remaining = SessionPolicy.remainingLockoutMs(state.lockoutUntilElapsedMs, nowElapsedMs)
+        val lockoutSync = SessionPolicy.syncLockoutAcrossReboot(
+            lockoutUntilElapsedMs = state.lockoutUntilElapsedMs,
+            storedLockoutRemainingMs = state.lockoutRemainingMs,
+            lastKnownElapsedMs = state.lastKnownElapsedMs,
+            currentElapsedMs = nowElapsedMs,
+        )
+        if (SessionPolicy.isLockedOut(lockoutSync.lockoutUntilElapsedMs, nowElapsedMs)) {
+            val remaining = SessionPolicy.remainingLockoutMs(lockoutSync.lockoutUntilElapsedMs, nowElapsedMs)
             return UnlockResult.LockedOut(remaining)
         }
 
@@ -200,6 +206,7 @@ class SessionManager(
             prefs.updateUnlockAttempts(
                 failedAttempts = attemptResult.failedAttempts,
                 lockoutUntilElapsedMs = attemptResult.lockoutUntilElapsedMs,
+                lockoutRemainingMs = attemptResult.lockoutRemainingMs,
                 lockoutLevel = attemptResult.lockoutLevel,
             )
             return UnlockResult.WrongCode(
@@ -308,7 +315,7 @@ class SessionManager(
         val eval = SessionPolicy.evaluateClockAndRemaining(
             startWallMs = state.startWallMs,
             endWallMs = state.endWallMs,
-            startElapsedMs = state.startElapsedMs,
+            accumulatedElapsedMs = state.accumulatedElapsedMs,
             lastKnownWallMs = state.lastKnownWallMs,
             lastKnownElapsedMs = state.lastKnownElapsedMs,
             alreadyTampered = state.clockTamperDetected,
@@ -316,10 +323,23 @@ class SessionManager(
             currentElapsedMs = nowElapsedMs,
         )
 
+        val lockoutSync = SessionPolicy.syncLockoutAcrossReboot(
+            lockoutUntilElapsedMs = state.lockoutUntilElapsedMs,
+            storedLockoutRemainingMs = state.lockoutRemainingMs,
+            lastKnownElapsedMs = state.lastKnownElapsedMs,
+            currentElapsedMs = nowElapsedMs,
+        )
+
         if (eval.tamperDetectedThisTick) {
             prefs.recordClockTamper()
         }
-        prefs.updateClockAnchor(nowWallMs, nowElapsedMs)
+        prefs.updateClockAnchor(
+            wallMs = nowWallMs,
+            elapsedMs = nowElapsedMs,
+            accumulatedElapsedMs = eval.newAccumulatedElapsedMs,
+            lockoutUntilElapsedMs = lockoutSync.lockoutUntilElapsedMs,
+            lockoutRemainingMs = lockoutSync.lockoutRemainingMs,
+        )
 
         if (eval.isExpired) {
             val latestState = prefs.activeSession.first()
@@ -365,7 +385,7 @@ class SessionManager(
         nowWallMs: Long,
         nowElapsedMs: Long,
     ): SessionReportEntity {
-        val durationMs = (nowElapsedMs - state.startElapsedMs).coerceAtLeast(0L)
+        val durationMs = state.accumulatedElapsedMs.coerceAtLeast(0L)
         val photosCount = countPhotosTakenDuringSession(state.startWallMs, nowWallMs)
 
         val report = SessionReportEntity(

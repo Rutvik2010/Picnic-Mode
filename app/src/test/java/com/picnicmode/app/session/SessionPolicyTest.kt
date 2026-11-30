@@ -50,7 +50,7 @@ class SessionPolicyTest {
         val normal = SessionPolicy.evaluateClockAndRemaining(
             startWallMs = startWall,
             endWallMs = endWall,
-            startElapsedMs = startElapsed,
+            accumulatedElapsedMs = 0L,
             lastKnownWallMs = startWall,
             lastKnownElapsedMs = startElapsed,
             alreadyTampered = false,
@@ -60,12 +60,13 @@ class SessionPolicyTest {
         assertFalse(normal.tamperDetectedThisTick)
         assertFalse(normal.isExpired)
         assertEquals(3_000_000L, normal.remainingMs)
+        assertEquals(600_000L, normal.newAccumulatedElapsedMs)
 
         // Student sets wall clock backwards by 2 hours!
         val tampered = SessionPolicy.evaluateClockAndRemaining(
             startWallMs = startWall,
             endWallMs = endWall,
-            startElapsedMs = startElapsed,
+            accumulatedElapsedMs = normal.newAccumulatedElapsedMs,
             lastKnownWallMs = startWall + 600_000L,
             lastKnownElapsedMs = startElapsed + 600_000L,
             alreadyTampered = false,
@@ -74,8 +75,66 @@ class SessionPolicyTest {
         )
         assertTrue(tampered.tamperDetectedThisTick)
         assertFalse(tampered.isExpired)
-        // Uses monotonic elapsed time: 3_600_000 - 605_000 = 2_995_000
         assertEquals(2_995_000L, tampered.remainingMs)
+        assertEquals(605_000L, tampered.newAccumulatedElapsedMs)
+    }
+
+    @Test
+    fun `forward wall-clock jump past endWallMs does NOT unlock the session`() {
+        val startWall = 1_700_000_000_000L
+        val endWall = startWall + 3_600_000L // 1 hour session
+        val startElapsed = 100_000L
+
+        // Student advances wall clock 5 hours into the future after only 10 seconds!
+        val jumped = SessionPolicy.evaluateClockAndRemaining(
+            startWallMs = startWall,
+            endWallMs = endWall,
+            accumulatedElapsedMs = 0L,
+            lastKnownWallMs = startWall,
+            lastKnownElapsedMs = startElapsed,
+            alreadyTampered = false,
+            currentWallMs = startWall + 18_000_000L,
+            currentElapsedMs = startElapsed + 10_000L,
+        )
+        assertTrue(jumped.tamperDetectedThisTick)
+        assertFalse(jumped.isExpired)
+        assertEquals(3_590_000L, jumped.remainingMs)
+    }
+
+    @Test
+    fun `reboot preserves accumulated elapsed session progress and lockout duration`() {
+        val startWall = 1_700_000_000_000L
+        val endWall = startWall + 3_600_000L // 1 hour session
+        val preRebootElapsed = 5_000_000L
+
+        // Before reboot: 20 minutes (1_200_000ms) already elapsed, tampered flag active
+        // After reboot: currentElapsedMs resets to 15_000ms (< preRebootElapsed)
+        val afterReboot = SessionPolicy.evaluateClockAndRemaining(
+            startWallMs = startWall,
+            endWallMs = endWall,
+            accumulatedElapsedMs = 1_200_000L,
+            lastKnownWallMs = startWall + 1_200_000L,
+            lastKnownElapsedMs = preRebootElapsed,
+            alreadyTampered = true,
+            currentWallMs = startWall + 1_220_000L,
+            currentElapsedMs = 15_000L,
+        )
+        assertTrue(afterReboot.rebootDetected)
+        assertFalse(afterReboot.isExpired)
+        assertEquals(1_215_000L, afterReboot.newAccumulatedElapsedMs)
+        assertEquals(2_385_000L, afterReboot.remainingMs)
+
+        // Lockout across reboot: 45_000ms remaining before reboot, pre-reboot uptime was 5_000_000ms
+        val synced = SessionPolicy.syncLockoutAcrossReboot(
+            lockoutUntilElapsedMs = preRebootElapsed + 45_000L,
+            storedLockoutRemainingMs = 45_000L,
+            lastKnownElapsedMs = preRebootElapsed,
+            currentElapsedMs = 15_000L,
+        )
+        assertEquals(45_000L, synced.lockoutRemainingMs)
+        assertEquals(60_000L, synced.lockoutUntilElapsedMs)
+        assertTrue(SessionPolicy.isLockedOut(synced.lockoutUntilElapsedMs, 30_000L))
+        assertFalse(SessionPolicy.isLockedOut(synced.lockoutUntilElapsedMs, 60_000L))
     }
 
     @Test
@@ -87,7 +146,7 @@ class SessionPolicyTest {
         val expired = SessionPolicy.evaluateClockAndRemaining(
             startWallMs = startWall,
             endWallMs = endWall,
-            startElapsedMs = startElapsed,
+            accumulatedElapsedMs = 0L,
             lastKnownWallMs = startWall,
             lastKnownElapsedMs = startElapsed,
             alreadyTampered = false,

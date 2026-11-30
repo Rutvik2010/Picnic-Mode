@@ -29,7 +29,7 @@ class PicnicAccessibilityService : AccessibilityService() {
             if (!session.isActive) return@launch
 
             val allowed = container.sessionManager.getAllowedPackages()
-            if (pkg in allowed || pkg == "android") {
+            if (pkg in allowed) {
                 return@launch
             }
 
